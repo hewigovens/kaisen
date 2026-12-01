@@ -1,0 +1,119 @@
+package dev.hewig.kaisen
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import uniffi.kaisen_ffi.KaisenEngine
+import uniffi.kaisen_ffi.SocketProtector
+import uniffi.kaisen_ffi.TunnelStats
+
+data class TunnelState(
+    val active: Settings? = null,
+    val stats: TunnelStats? = null,
+    val error: String? = null,
+)
+
+class KaisenVpnService : VpnService() {
+    companion object {
+        private val status = MutableStateFlow(TunnelState())
+        val state = status.asStateFlow()
+        const val STOP = "dev.hewig.kaisen.STOP"
+        private const val CHANNEL = "tunnel"
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var engine: KaisenEngine? = null
+    private val connectivity by lazy { requireNotNull(getSystemService(ConnectivityManager::class.java)) }
+    private var monitoring = false
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { engine?.onNetworkChanged() }
+        override fun onLost(network: Network) { engine?.onNetworkChanged() }
+    }
+    private val poll = object : Runnable {
+        override fun run() {
+            val stats = engine?.stats() ?: return
+            status.value = status.value.copy(stats = stats)
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            shutdown()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (engine != null) return START_NOT_STICKY
+        try {
+            startForeground(1, notification())
+            val settings = Settings.load(this)
+            val tunnel = KaisenEngine(settings.config(this), object : SocketProtector {
+                override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
+            })
+            engine = tunnel
+            val descriptor = Builder().setSession("Kaisen")
+                .addAddress("198.18.0.1", 15)
+                .addRoute("0.0.0.0", 0)
+                .addRoute("10.7.0.0", 24)
+                .addRoute("100.64.0.0", 10)
+                .addDnsServer("198.18.0.2")
+                .setMtu(1500)
+                .addDisallowedApplication(packageName)
+                .establish() ?: error("VPN permission was revoked.")
+            val fd = descriptor.detachFd()
+            // Rust duplicates fd during start. Close the Android copy on either outcome.
+            ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
+            connectivity.registerDefaultNetworkCallback(network, handler)
+            monitoring = true
+            status.value = TunnelState(active = settings)
+            poll.run()
+        } catch (error: Exception) {
+            shutdown(error.localizedMessage ?: "Could not start the tunnel.")
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onRevoke() {
+        handler.post { shutdown(); stopSelf() }
+    }
+
+    private fun shutdown(error: String? = null) {
+        handler.removeCallbacks(poll)
+        if (monitoring) {
+            connectivity.unregisterNetworkCallback(network)
+            monitoring = false
+        }
+        engine?.let { it.stop(); it.close() }
+        engine = null
+        status.value = TunnelState(error = error)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        shutdown(status.value.error)
+        super.onDestroy()
+    }
+
+    private fun notification(): Notification {
+        val manager = requireNotNull(getSystemService(NotificationManager::class.java))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN tunnel", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tunnel).setContentTitle("Kaisen VPN")
+            .setContentText("Tunnel active").setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
+            .build()
+    }
+}

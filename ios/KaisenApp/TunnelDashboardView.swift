@@ -1,0 +1,93 @@
+import NetworkExtension
+import SwiftUI
+
+struct TunnelDashboardView: View {
+    let manager: TunnelManager
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                statusSection
+                if manager.status == .connected {
+                    statsSection
+                }
+                activeRoutesSection
+                if let err = manager.lastError {
+                    Section("Error") {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Kaisen 回線")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var statusSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { manager.isConnectedOrConnecting },
+                set: { newValue in
+                    Task {
+                        if newValue {
+                            await manager.connect()
+                        } else {
+                            manager.disconnect()
+                        }
+                    }
+                }
+            )) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 10, height: 10)
+                    Text(manager.statusLabel)
+                        .font(.headline)
+                }
+            }
+        }
+    }
+
+    private var statusColor: Color {
+        switch manager.status {
+        case .connected: return .green
+        case .connecting, .reasserting: return .orange
+        default: return .secondary
+        }
+    }
+
+    private var statsSection: some View {
+        Section("Live Tunnel Stats") {
+            LabeledContent("TX", value: formatBytes(manager.stats.bytesTx))
+            LabeledContent("RX", value: formatBytes(manager.stats.bytesRx))
+            LabeledContent("Active TCP", value: "\(manager.stats.activeTcpSessions)")
+            LabeledContent("Total TCP", value: "\(manager.stats.totalTcpSessions)")
+            LabeledContent("DNS Queries", value: "\(manager.stats.dnsQueries)")
+        }
+    }
+
+    private var activeRoutesSection: some View {
+        Section("Active Routing") {
+            LabeledContent("Localhost") {
+                Text(manager.settings.localDevCidr)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("Tailscale") {
+                Text(manager.settings.nativeTailscale.summaryText)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            LabeledContent("HTTP/2 Proxy") {
+                Text(manager.settings.proxySummaryText)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func formatBytes(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .binary)
+    }
+}

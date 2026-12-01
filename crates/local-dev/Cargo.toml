@@ -1,0 +1,11 @@
+[package]
+name = "kaisen-local-dev"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+kaisen-vpn-core.workspace = true
+tokio.workspace = true
+tracing.workspace = true

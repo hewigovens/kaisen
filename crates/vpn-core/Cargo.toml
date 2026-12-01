@@ -1,0 +1,15 @@
+[package]
+name = "kaisen-vpn-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+smoltcp.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tracing.workspace = true

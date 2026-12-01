@@ -1,0 +1,9 @@
+/target
+/.build/
+/ios/build/
+/ios/Frameworks/
+/ios/Generated/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+.env

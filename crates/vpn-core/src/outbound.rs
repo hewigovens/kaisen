@@ -1,0 +1,212 @@
+use async_trait::async_trait;
+use socket2::{Domain, Protocol, Socket, Type};
+use std::fmt;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpStream, UdpSocket};
+
+pub trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
+
+#[async_trait]
+pub trait UdpSocketLike: Send + Sync {
+    async fn send_to(&self, buf: &[u8], target: TargetAddr) -> io::Result<usize>;
+    async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)>;
+}
+
+#[async_trait]
+impl UdpSocketLike for UdpSocket {
+    async fn send_to(&self, buf: &[u8], target: TargetAddr) -> io::Result<usize> {
+        match target {
+            TargetAddr::Ip(addr) => UdpSocket::send_to(self, buf, addr).await,
+            TargetAddr::Domain(host, port) => {
+                UdpSocket::send_to(self, buf, (host.as_str(), port)).await
+            }
+        }
+    }
+
+    async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        UdpSocket::recv_from(self, buf).await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TargetAddr {
+    Ip(SocketAddr),
+    Domain(String, u16),
+}
+
+impl TargetAddr {
+    pub fn port(&self) -> u16 {
+        match self {
+            TargetAddr::Ip(addr) => addr.port(),
+            TargetAddr::Domain(_, port) => *port,
+        }
+    }
+
+    pub fn authority(&self) -> String {
+        match self {
+            TargetAddr::Ip(SocketAddr::V4(v4)) => format!("{}:{}", v4.ip(), v4.port()),
+            TargetAddr::Ip(SocketAddr::V6(v6)) => format!("[{}]:{}", v6.ip(), v6.port()),
+            TargetAddr::Domain(host, port) => format!("{host}:{port}"),
+        }
+    }
+
+    pub fn ip(&self) -> Option<IpAddr> {
+        match self {
+            TargetAddr::Ip(addr) => Some(addr.ip()),
+            TargetAddr::Domain(_, _) => None,
+        }
+    }
+}
+
+impl fmt::Display for TargetAddr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.authority())
+    }
+}
+
+/// Platform hook to protect outbound sockets from being routed back into the VPN TUN.
+/// No-op on iOS (NEPacketTunnelProvider uses scoped interfaces); calls `VpnService.protect(fd)` on Android.
+pub trait SocketProtector: Send + Sync {
+    fn protect_fd(&self, fd: i32) -> bool;
+}
+
+#[derive(Debug, Default)]
+pub struct NoopSocketProtector;
+
+impl SocketProtector for NoopSocketProtector {
+    fn protect_fd(&self, _fd: i32) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+pub trait Outbound: Send + Sync {
+    fn name(&self) -> &str;
+
+    async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>>;
+
+    async fn dial_udp(&self, _target: TargetAddr) -> io::Result<Box<dyn UdpSocketLike>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("outbound '{}' does not support UDP", self.name()),
+        ))
+    }
+
+    /// Called when the OS reports a network interface change (e.g., Wi-Fi <-> Cellular).
+    fn on_network_changed(&self) {}
+
+    /// Called when the tunnel engine stops so stateful outbounds can shut down cleanly.
+    async fn shutdown(&self) {}
+}
+
+/// Create a non-blocking TCP connection using `socket2`, invoking `protector` before `connect()`.
+pub async fn connect_tcp_protected(
+    addr: SocketAddr,
+    protector: Option<&dyn SocketProtector>,
+) -> io::Result<TcpStream> {
+    let domain = match addr {
+        SocketAddr::V4(_) => Domain::IPV4,
+        SocketAddr::V6(_) => Domain::IPV6,
+    };
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_nonblocking(true)?;
+    socket.set_nodelay(true)?;
+
+    if let Some(p) = protector {
+        let fd = socket.as_raw_fd();
+        if !p.protect_fd(fd) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("SocketProtector::protect_fd({fd}) returned false"),
+            ));
+        }
+    }
+
+    let std_stream: std::net::TcpStream = match socket.connect(&addr.into()) {
+        Ok(()) => socket.into(),
+        Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => socket.into(),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => socket.into(),
+        Err(e) => return Err(e),
+    };
+
+    let stream = TcpStream::from_std(std_stream)?;
+    stream.writable().await?;
+    if let Some(err) = stream.take_error()? {
+        return Err(err);
+    }
+    Ok(stream)
+}
+
+/// Direct outbound that connects straight to the resolved target address.
+pub struct DirectOutbound {
+    name: String,
+    protector: Option<Arc<dyn SocketProtector>>,
+}
+
+impl DirectOutbound {
+    pub fn new(protector: Option<Arc<dyn SocketProtector>>) -> Self {
+        Self {
+            name: "direct".to_string(),
+            protector,
+        }
+    }
+}
+
+#[async_trait]
+impl Outbound for DirectOutbound {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
+        let addrs: Vec<SocketAddr> = match target {
+            TargetAddr::Ip(addr) => vec![addr],
+            TargetAddr::Domain(host, port) => tokio::net::lookup_host((host.as_str(), port))
+                .await?
+                .collect(),
+        };
+
+        let mut last_err = None;
+        for addr in addrs {
+            match connect_tcp_protected(addr, self.protector.as_deref()).await {
+                Ok(stream) => return Ok(Box::new(stream)),
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::AddrNotAvailable, "no resolved addresses")
+        }))
+    }
+
+    async fn dial_udp(&self, target: TargetAddr) -> io::Result<Box<dyn UdpSocketLike>> {
+        let bind_addr: SocketAddr = match &target {
+            TargetAddr::Ip(SocketAddr::V6(_)) => "[::]:0".parse().unwrap(),
+            _ => "0.0.0.0:0".parse().unwrap(),
+        };
+        let domain = match bind_addr {
+            SocketAddr::V4(_) => Domain::IPV4,
+            SocketAddr::V6(_) => Domain::IPV6,
+        };
+        let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_nonblocking(true)?;
+        if let Some(p) = &self.protector {
+            let fd = socket.as_raw_fd();
+            if !p.protect_fd(fd) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("SocketProtector::protect_fd({fd}) returned false"),
+                ));
+            }
+        }
+        socket.bind(&bind_addr.into())?;
+        let std_udp: std::net::UdpSocket = socket.into();
+        let udp = UdpSocket::from_std(std_udp)?;
+        Ok(Box::new(udp))
+    }
+}

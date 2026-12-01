@@ -1,0 +1,33 @@
+[package]
+name = "kaisen-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "kaisen_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+native-tailscale = ["dep:kaisen-tailscale-outbound", "kaisen-tailscale-outbound/native-tailscale"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[dependencies]
+kaisen-local-dev.workspace = true
+kaisen-proxy-h2.workspace = true
+kaisen-tailscale-outbound = { workspace = true, optional = true }
+kaisen-vpn-core.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uniffi.workspace = true
+
+[dev-dependencies]
+libc.workspace = true

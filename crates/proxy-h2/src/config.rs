@@ -1,0 +1,53 @@
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
+use http::HeaderValue;
+use rustls::RootCertStore;
+use std::sync::Arc;
+
+/// Flow-control window sizes for HTTP/2 streams and connections.
+pub const H2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024; // 2 MB
+pub const H2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024; // 4 MB
+
+#[derive(Debug, Clone)]
+pub struct H2ProxyConfig {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    /// Optional SNI override; defaults to `host`.
+    pub sni: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    /// Optional custom root certificate store (primarily for private CAs / testing).
+    pub custom_roots: Option<Arc<RootCertStore>>,
+}
+
+impl H2ProxyConfig {
+    pub fn new(name: impl Into<String>, host: impl Into<String>, port: u16) -> Self {
+        Self {
+            name: name.into(),
+            host: host.into(),
+            port,
+            sni: None,
+            username: None,
+            password: None,
+            custom_roots: None,
+        }
+    }
+
+    pub fn with_basic_auth(
+        mut self,
+        username: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
+        self.username = Some(username.into());
+        self.password = Some(password.into());
+        self
+    }
+
+    pub(crate) fn proxy_auth_header(&self) -> Option<HeaderValue> {
+        let user = self.username.as_deref()?;
+        let pass = self.password.as_deref().unwrap_or("");
+        let encoded = BASE64_STANDARD.encode(format!("{user}:{pass}"));
+        HeaderValue::from_str(&format!("Basic {encoded}")).ok()
+    }
+}
