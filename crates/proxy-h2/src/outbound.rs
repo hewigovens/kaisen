@@ -246,7 +246,11 @@ impl H2ProxyOutbound {
                 )
             })?;
 
-        let mut req_builder = Request::builder().method(Method::CONNECT).uri(uri);
+        let mut req_builder = Request::builder()
+            .method(Method::CONNECT)
+            .uri(uri)
+            .header(http::header::HOST, authority.as_str())
+            .header(http::header::USER_AGENT, DEFAULT_USER_AGENT);
         if let Some(auth) = self.config.proxy_auth_header() {
             req_builder = req_builder.header(http::header::PROXY_AUTHORIZATION, auth);
         }
@@ -295,6 +299,8 @@ impl H2ProxyOutbound {
         Ok(H2TunnelStream::new(recv_stream, send_stream))
     }
 }
+
+const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[async_trait]
 impl Outbound for H2ProxyOutbound {

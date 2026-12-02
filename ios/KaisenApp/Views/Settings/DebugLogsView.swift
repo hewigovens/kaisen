@@ -58,6 +58,11 @@ struct DebugLogsView: View {
                 }
                 .disabled(logs.isEmpty)
 
+                ShareLink(item: logs.joined(separator: "\n")) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(logs.isEmpty)
+
                 Button(role: .destructive) {
                     Task {
                         await manager.clearLogs()

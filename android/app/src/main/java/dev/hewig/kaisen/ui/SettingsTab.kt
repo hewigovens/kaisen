@@ -1,5 +1,6 @@
 package dev.hewig.kaisen.ui
 
+import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -195,6 +197,7 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
         }
         "logs" -> {
             val clipboard = LocalClipboardManager.current
+            val context = LocalContext.current
             var logs by remember { mutableStateOf(runCatching { getRecentLogs() }.getOrDefault(emptyList())) }
             AlertDialog(
                 onDismissRequest = dismiss,
@@ -208,7 +211,7 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                     )
                 },
                 confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(onClick = { logs = runCatching { getRecentLogs() }.getOrDefault(emptyList()) }) {
                             Text("Refresh")
                         }
@@ -216,6 +219,16 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                             onClick = { clipboard.setText(AnnotatedString(logs.joinToString("\n"))) },
                             enabled = logs.isNotEmpty(),
                         ) { Text("Copy") }
+                        TextButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, logs.joinToString("\n"))
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Debug Logs"))
+                            },
+                            enabled = logs.isNotEmpty(),
+                        ) { Text("Share") }
                         TextButton(
                             onClick = {
                                 runCatching { clearRecentLogs() }
