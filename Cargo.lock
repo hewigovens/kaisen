@@ -1571,7 +1571,6 @@ dependencies = [
  "kaisen-proxy-h2",
  "kaisen-tailscale-outbound",
  "kaisen-vpn-core",
- "libc",
  "parking_lot",
  "thiserror 2.0.21",
  "tokio",

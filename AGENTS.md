@@ -6,8 +6,9 @@ This document describes the architecture, non-negotiable constraints, build/test
 
 Kaisen (`kaisen`, Japanese 回線) is a pure-Rust mobile VPN unifying:
 - **Localhost loopback bridging** (`crates/local-dev`): `10.7.0.0/24` → `127.0.0.1:<port>` with optional port remapping.
-- **Native Tailscale** (`crates/tailscale-outbound`): pure-Rust `tailscale` crate (`tailscale/tailscale-rs`), gated behind the `native-tailscale` Cargo feature.
-- **HTTP/2 Native Proxy** (`crates/proxy-h2`): strict RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`).
+- **Native Tailscale** (`crates/tailscale-outbound`): pure-Rust `tailscale` crate (`tailscale/tailscale-rs`), gated behind the `native-tailscale` Cargo feature, with Tailnet Lock unsigned-node detection.
+- **HTTP/2 Native Proxy & Chaining** (`crates/proxy-h2`): strict RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`) with N-hop `dialer_proxy` chaining.
+- **Rule Engine & Compact GeoIP** (`crates/vpn-core/src/rules`): ordered `DomainExact`, `DomainSuffix`, `IpCidr`, and `GeoIp` (`KGEO` v1 binary table) rules routing to `Direct`, `Tailnet`, `Proxy`, or `Reject`.
 
 All platforms share the same Rust core (`crates/vpn-core` + `crates/ffi-bridge`).
 
@@ -15,8 +16,9 @@ All platforms share the same Rust core (`crates/vpn-core` + `crates/ffi-bridge`)
 
 1. **Pure-Rust core:** Keep the shared networking core 100% Rust across iOS and Android.
 2. **iOS 50 MB `NEPacketTunnelProvider` memory ceiling:**
-   - Keep `tokio` worker threads capped (`worker_threads(2)` in `crates/ffi-bridge/src/lib.rs`).
-   - Keep per-socket `smoltcp` buffers compact (`16 KiB` RX/TX) and `FakeIpPool` bounded (`4096` entries).
+   - Keep `tokio` worker threads capped (`worker_threads(2)` in `crates/ffi-bridge/src/engine.rs`).
+   - Keep per-socket `smoltcp` buffers compact (`16 KiB` RX/TX), `FakeIpPool` bounded (`4096` entries), `LazyDnsResolver` LRU bounded (`1024` entries), and GeoIP loading filtered to referenced countries (`< 150 KB` for CN+JP).
+   - Keep in-memory diagnostics bounded (300 log lines, 80 recent connections / DNS queries).
    - Audit dependencies (`default-features = false` where possible) and never enable `bindgen-cli` on default features of `kaisen-ffi`.
 3. **Control Plane vs. Data Plane split:**
    - **Control plane:** UniFFI proc-macros (`#[uniffi::export]`, no `.udl` files).
@@ -25,30 +27,34 @@ All platforms share the same Rust core (`crates/vpn-core` + `crates/ffi-bridge`)
 4. **Platform TUN framing (`crates/vpn-core/src/tun.rs`):**
    - `ios` / `macos`: 4-byte big-endian BSD `utun` address family header (`AF_INET = 2`, `AF_INET6 = 30`).
    - `android` / `linux`: 0-byte raw IP framing (`IFF_NO_PI`).
-5. **Android loop prevention:**
-   - Every outbound socket created in `DirectOutbound` and `H2ProxyOutbound` must use `socket2::Socket` and call `SocketProtector::protect_fd(raw_fd)` **before** `connect()`.
+5. **Android loop prevention & LAN discovery:**
+   - Every outbound socket created in `DirectOutbound`, `H2ProxyOutbound`, and `LazyDnsResolver` must use `socket2::Socket` and call `SocketProtector::protect_fd(raw_fd)` **before** `connect()`.
+   - Exclude LAN/multicast routes (`192.168.0.0/16`, `172.16.0.0/12`, `224.0.0.0/4`, `255.255.255.255/32`) on Android 13+ `VpnService.Builder` so local discovery (LocalSend / mDNS) continues working.
 6. **HTTP/2 Proxy protocol strictness:**
-   - Strict ALPN `h2` and `CONNECT` with `:method = CONNECT`, `:authority = host:port`, and **omitted** `:scheme` and `:path`. Do not add HTTP/1.1 fallback, Shadowsocks, VMess, or VLESS.
+   - Strict ALPN `h2` and `CONNECT` with `:method = CONNECT`, `:authority = host:port`, `Host` + browser `User-Agent`, and **omitted** `:scheme` and `:path`. Do not add HTTP/1.1 fallback, Shadowsocks, VMess, or VLESS.
+   - Call `kaisen_proxy_h2::ensure_crypto_provider()` before initializing `tailscale-rs` or TLS so `rustls` has a process-level `ring` `CryptoProvider`.
 7. **Unified `Outbound` trait (`crates/vpn-core/src/outbound.rs`):**
    - All egress transports implement `Outbound` so routing and `smoltcp` stay transport-agnostic.
 
 ## Workspace Layout
 
-- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), ordered `Router` (`LocalDev` → `Tailnet` → `Direct` → `Proxy`), `AsyncTun`, and `smoltcp` stack loop.
-- `crates/proxy-h2` — Multiplexed `h2` `CONNECT` pool with `rustls` (`ring` + `webpki-roots`), flow-control tuning (2 MB stream / 4 MB connection), and `on_network_changed()` invalidation.
+- `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by both Xcode and Gradle.
+- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`), ordered `Router`, `AsyncTun`, and `smoltcp` stack loop + `TunnelStats`.
+- `crates/proxy-h2` — Multiplexed `h2` `CONNECT` pool with `rustls` (`ring` + `webpki-roots`), optional upstream `dialer` chaining, flow-control tuning (2 MB stream / 4 MB connection), and `on_network_changed()` invalidation.
 - `crates/local-dev` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
-- `crates/ffi-bridge` — UniFFI exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `PortForward`, `SocketProtector`, `TunnelStats`, `KaisenError`) + `uniffi-bindgen` binary behind `--features bindgen-cli`.
-- `ios/` — SwiftUI app (`KaisenApp`, `dev.hewig.kaisen`) + `NEPacketTunnelProvider` (`KaisenPacketTunnel`, `dev.hewig.kaisen.tunnel`, App Group `group.dev.hewig.kaisen`).
-- `android/` — Jetpack Compose app + `KaisenVpnService` (`dev.hewig.kaisen`, Gradle CLI build).
-- `scripts/build-ios.sh` & `scripts/build-android.sh` — Native cross-compile + UniFFI binding generation scripts.
+- `crates/ffi-bridge` — UniFFI exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`) + `uniffi-bindgen` binary behind `--features bindgen-cli`.
+- `crates/kaisen-cli` — `kaisen` developer CLI (`probe-proxy`, `probe-tailscale`, `tunnel`).
+- `ios/` — SwiftUI app (`ios/KaisenApp/{App,State,Views/{Tunnel,Settings}}`) + `NEPacketTunnelProvider` (`ios/KaisenPacketTunnel/`, `dev.hewig.kaisen.tunnel`, App Group `group.dev.hewig.kaisen`).
+- `android/` — Jetpack Compose app (`android/app/src/main/java/dev/hewig/kaisen/{data,vpn,ui}`) + `KaisenVpnService` (`dev.hewig.kaisen`, Gradle CLI build).
+- `scripts/` — `build-ios.sh`, `build-android.sh`, and `build-geoip.sh`.
 
 ## Common Commands
 
 ```bash
 # Rust checks & tests
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p kaisen-ffi --features native-tailscale
 
@@ -56,14 +62,15 @@ cargo test -p kaisen-ffi --features native-tailscale
 ./scripts/build-ios.sh
 xcodebuild -project ios/Kaisen.xcodeproj -target KaisenApp -sdk iphonesimulator -arch arm64 -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
-# Android .so + Kotlin bindings + Debug APK
+# Android .so + Kotlin bindings + Debug / Release APK
 ./scripts/build-android.sh
 cd android && ./gradlew assembleDebug
+cd android && ./gradlew assembleRelease
 ```
 
 ## Version Control & Hygiene
 
 - This repository uses **Jujutsu (`jj`)** colocated with Git (`--no-pager` when running `jj` in non-interactive shells).
-- **Never commit secrets:** `.env`, auth keys (`tskey-auth-...`), proxy passwords, or personal Tailnet hostnames/IPs must stay out of tracked files.
+- **Never commit secrets:** `.env`, `android/keystore.properties`, `*.jks`, `*.keystore`, auth keys (`tskey-auth-...`), proxy passwords, or personal Tailnet hostnames/IPs must stay out of tracked files.
 - **Do not commit build artifacts:** `target/`, `ios/Frameworks/`, `ios/Generated/`, `ios/build/`, `android/app/build/`, `android/app/src/main/jniLibs/`, and `android/app/src/main/java/uniffi/` are generated by the build scripts and gitignored.
 - Keep `kaisen-ffi` `panic` strategy as default `unwind` (do **not** set `panic = "abort"` in `[profile.release]`) so UniFFI's FFI `catch_unwind` boundary remains sound.
