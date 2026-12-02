@@ -1,9 +1,26 @@
 use crate::dotenv::parse_target;
-use kaisen_proxy_h2::{H2ProxyConfig, H2ProxyOutbound};
+use kaisen_proxy_h2::{DohClient, H2ProxyConfig, H2ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
+use kaisen_vpn_core::rules::{decode_first_a_record, encode_dns_a_query, DnsTransport};
 use std::env;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+pub async fn run_doh(
+    url: String,
+    domain: Option<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    kaisen_proxy_h2::ensure_crypto_provider();
+    let domain = domain.unwrap_or_else(|| "example.com".to_string());
+    let doh = DohClient::new(&url, None)?;
+    let t0 = Instant::now();
+    let query = encode_dns_a_query(0x4b53, &domain);
+    let resp = doh.query(&query).await?;
+    let ip = decode_first_a_record(&resp)
+        .ok_or_else(|| format!("no A record returned for '{domain}'"))?;
+    println!("DoH {url} -> {domain} = {ip} in {:?}", t0.elapsed());
+    Ok(())
+}
 
 pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     kaisen_proxy_h2::ensure_crypto_provider();

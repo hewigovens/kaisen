@@ -352,6 +352,9 @@ impl Router {
         for p in self.named_proxies.values() {
             p.on_network_changed();
         }
+        if let Some(ref dns) = self.lazy_dns {
+            dns.on_network_changed();
+        }
     }
 
     pub async fn shutdown(&self) {

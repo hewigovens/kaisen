@@ -24,6 +24,7 @@ data class StoredProxy(
     val username: String = "",
     val password: String = "",
     val dialerProxyId: String? = null,
+    val dohUrl: String = "",
 ) {
     val displayName get() = name.ifBlank { host }
 
@@ -35,6 +36,7 @@ data class StoredProxy(
         username = username.ifEmpty { null },
         password = password.ifEmpty { null },
         dialerProxy = dialerProxyId?.let { nameById[it] },
+        dohUrl = dohUrl.trim().ifBlank { null },
     )
 }
 

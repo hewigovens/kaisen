@@ -40,7 +40,7 @@ struct ProxyProfileEditorView: View {
 
 struct ProxyProfileFieldsForm: View {
     private enum Field: Hashable {
-        case name, host, port, sni, username, password
+        case name, host, port, sni, dohURL, username, password
     }
 
     @Binding var profile: StoredProxyProfile
@@ -93,6 +93,17 @@ struct ProxyProfileFieldsForm: View {
                         .autocorrectionDisabled()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .sni)
+                        .onSubmit { focusedField = .dohURL }
+                }
+                LabeledContent("DoH URL") {
+                    TextField("https://.../dns-query", text: $profile.dohURL)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .dohURL)
                         .onSubmit { focusedField = .username }
                 }
             }

@@ -40,6 +40,7 @@ internal fun ProxyEditor(
                     host = draft.host.trim(),
                     name = draft.name.trim(),
                     sni = draft.sni.trim(),
+                    dohUrl = draft.dohUrl.trim(),
                     port = requireNotNull(number),
                 ),
             )
@@ -49,6 +50,7 @@ internal fun ProxyEditor(
         Field("Host", draft.host, { draft = draft.copy(host = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
         Field("Port", port, { port = it }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Number)
         Field("TLS server name (optional)", draft.sni, { draft = draft.copy(sni = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
+        Field("DoH URL (optional)", draft.dohUrl, { draft = draft.copy(dohUrl = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
         Field("Username", draft.username, { draft = draft.copy(username = it) }, imeAction = ImeAction.Next)
         Field("Password", draft.password, { draft = draft.copy(password = it) }, secret = true, imeAction = ImeAction.Done)
         if (relayCandidates.isNotEmpty()) {
@@ -75,6 +77,7 @@ internal fun ProxyEditor(
                             host = draft.host.trim(),
                             name = draft.name.trim(),
                             sni = draft.sni.trim(),
+                            dohUrl = draft.dohUrl.trim(),
                             port = p,
                         )
                         val nameById = relayCandidates.associate { it.id to it.displayName }

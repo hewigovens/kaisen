@@ -148,6 +148,7 @@ mod macos {
                     username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
                     password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),
                     dialer_proxy: None,
+                    doh_url: env::var("KAISEN_DOH_URL").ok().filter(|s| !s.is_empty()),
                 }
             });
 

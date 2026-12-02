@@ -9,6 +9,42 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
     var username: String
     var password: String
     var dialerProxyID: UUID? = nil
+    var dohURL: String = ""
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        host: String,
+        port: UInt16,
+        sni: String,
+        username: String,
+        password: String,
+        dialerProxyID: UUID? = nil,
+        dohURL: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.port = port
+        self.sni = sni
+        self.username = username
+        self.password = password
+        self.dialerProxyID = dialerProxyID
+        self.dohURL = dohURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        port = try c.decodeIfPresent(UInt16.self, forKey: .port) ?? 443
+        sni = try c.decodeIfPresent(String.self, forKey: .sni) ?? ""
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+        dialerProxyID = try c.decodeIfPresent(UUID.self, forKey: .dialerProxyID)
+        dohURL = try c.decodeIfPresent(String.self, forKey: .dohURL) ?? ""
+    }
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,14 +57,16 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
     }
 
     func toFfiProfile(nameByID: [UUID: String]) -> ProxyProfile {
-        ProxyProfile(
+        let trimmedDoh = dohURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ProxyProfile(
             name: displayName,
             host: host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: port,
             sni: sni.isEmpty ? nil : sni,
             username: username.isEmpty ? nil : username,
             password: password.isEmpty ? nil : password,
-            dialerProxy: dialerProxyID.flatMap { nameByID[$0] }
+            dialerProxy: dialerProxyID.flatMap { nameByID[$0] },
+            dohUrl: trimmedDoh.isEmpty ? nil : trimmedDoh
         )
     }
 
@@ -40,7 +78,8 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
             sni: "",
             username: "",
             password: "",
-            dialerProxyID: nil
+            dialerProxyID: nil,
+            dohURL: ""
         )
     }
 }

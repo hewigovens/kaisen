@@ -17,6 +17,8 @@ pub struct H2ProxyConfig {
     pub sni: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Optional DNS-over-HTTPS endpoint URL (e.g. `https://phus.lu/dns-query`).
+    pub doh_url: Option<String>,
     /// Optional custom root certificate store (primarily for private CAs / testing).
     pub custom_roots: Option<Arc<RootCertStore>>,
 }
@@ -30,6 +32,7 @@ impl H2ProxyConfig {
             sni: None,
             username: None,
             password: None,
+            doh_url: None,
             custom_roots: None,
         }
     }

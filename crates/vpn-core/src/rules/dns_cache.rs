@@ -1,4 +1,5 @@
 use crate::outbound::SocketProtector;
+use async_trait::async_trait;
 use parking_lot::Mutex;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{HashMap, VecDeque};
@@ -13,54 +14,20 @@ const CACHE_MAX_ENTRIES: usize = 1024;
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const UPSTREAM_DNS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53);
 
-struct DnsCacheState {
-    entries: HashMap<String, (IpAddr, Instant)>,
-    order: VecDeque<String>,
+/// Pluggable DNS wire-format transport (UDP/53 or RFC 8484 DoH).
+#[async_trait]
+pub trait DnsTransport: Send + Sync {
+    async fn query(&self, wire_query: &[u8]) -> io::Result<Vec<u8>>;
+    fn on_network_changed(&self) {}
 }
 
-/// Bounded LRU DNS resolver for lazy GeoIP evaluation on Fake-IP domains.
-/// Uses a `SocketProtector`-protected UDP socket to avoid Android VPN routing loops.
-pub struct LazyDnsResolver {
+struct UdpDnsTransport {
     protector: Option<Arc<dyn SocketProtector>>,
-    cache: Mutex<DnsCacheState>,
 }
 
-impl LazyDnsResolver {
-    pub fn new(protector: Option<Arc<dyn SocketProtector>>) -> Self {
-        Self {
-            protector,
-            cache: Mutex::new(DnsCacheState {
-                entries: HashMap::new(),
-                order: VecDeque::new(),
-            }),
-        }
-    }
-
-    pub async fn resolve_a(&self, domain: &str) -> Option<IpAddr> {
-        let key = domain.trim_end_matches('.').to_ascii_lowercase();
-        let now = Instant::now();
-
-        if let Some((ip, expires)) = self.cache.lock().entries.get(&key).copied() {
-            if now < expires {
-                return Some(ip);
-            }
-        }
-
-        let resolved = self.query_protected_a(&key).await.ok()?;
-        let mut guard = self.cache.lock();
-        if guard.order.len() >= CACHE_MAX_ENTRIES {
-            if let Some(old) = guard.order.pop_front() {
-                guard.entries.remove(&old);
-            }
-        }
-        guard
-            .entries
-            .insert(key.clone(), (resolved, now + CACHE_TTL));
-        guard.order.push_back(key);
-        Some(resolved)
-    }
-
-    async fn query_protected_a(&self, domain: &str) -> io::Result<IpAddr> {
+#[async_trait]
+impl DnsTransport for UdpDnsTransport {
+    async fn query(&self, wire_query: &[u8]) -> io::Result<Vec<u8>> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_nonblocking(true)?;
         if let Some(p) = &self.protector {
@@ -77,21 +44,77 @@ impl LazyDnsResolver {
         let std_udp: std::net::UdpSocket = socket.into();
         let udp = UdpSocket::from_std(std_udp)?;
 
-        let query = encode_dns_a_query(0x4b53, domain);
-        udp.send_to(&query, UPSTREAM_DNS).await?;
+        udp.send_to(wire_query, UPSTREAM_DNS).await?;
 
         let mut buf = [0u8; 512];
         let (n, _) = tokio::time::timeout(Duration::from_secs(2), udp.recv_from(&mut buf))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "DNS lookup timed out"))??;
 
-        decode_first_a_record(&buf[..n])
-            .map(IpAddr::V4)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no A record in DNS response"))
+        Ok(buf[..n].to_vec())
     }
 }
 
-fn encode_dns_a_query(tx_id: u16, domain: &str) -> Vec<u8> {
+struct DnsCacheState {
+    entries: HashMap<String, (IpAddr, Instant)>,
+    order: VecDeque<String>,
+}
+
+/// Bounded LRU DNS resolver for lazy GeoIP evaluation on Fake-IP domains.
+/// Supports both `SocketProtector`-protected UDP/53 and DoH (`DnsTransport`).
+pub struct LazyDnsResolver {
+    transport: Arc<dyn DnsTransport>,
+    cache: Mutex<DnsCacheState>,
+}
+
+impl LazyDnsResolver {
+    pub fn new(protector: Option<Arc<dyn SocketProtector>>) -> Self {
+        Self::with_transport(Arc::new(UdpDnsTransport { protector }))
+    }
+
+    pub fn with_transport(transport: Arc<dyn DnsTransport>) -> Self {
+        Self {
+            transport,
+            cache: Mutex::new(DnsCacheState {
+                entries: HashMap::new(),
+                order: VecDeque::new(),
+            }),
+        }
+    }
+
+    pub fn on_network_changed(&self) {
+        self.transport.on_network_changed();
+    }
+
+    pub async fn resolve_a(&self, domain: &str) -> Option<IpAddr> {
+        let key = domain.trim_end_matches('.').to_ascii_lowercase();
+        let now = Instant::now();
+
+        if let Some((ip, expires)) = self.cache.lock().entries.get(&key).copied() {
+            if now < expires {
+                return Some(ip);
+            }
+        }
+
+        let wire_query = encode_dns_a_query(0x4b53, &key);
+        let resp = self.transport.query(&wire_query).await.ok()?;
+        let resolved = decode_first_a_record(&resp).map(IpAddr::V4)?;
+
+        let mut guard = self.cache.lock();
+        if guard.order.len() >= CACHE_MAX_ENTRIES {
+            if let Some(old) = guard.order.pop_front() {
+                guard.entries.remove(&old);
+            }
+        }
+        guard
+            .entries
+            .insert(key.clone(), (resolved, now + CACHE_TTL));
+        guard.order.push_back(key);
+        Some(resolved)
+    }
+}
+
+pub fn encode_dns_a_query(tx_id: u16, domain: &str) -> Vec<u8> {
     let mut pkt = Vec::with_capacity(domain.len() + 20);
     pkt.extend_from_slice(&tx_id.to_be_bytes());
     pkt.extend_from_slice(&[0x01, 0x00]); // RD=1
@@ -109,7 +132,7 @@ fn encode_dns_a_query(tx_id: u16, domain: &str) -> Vec<u8> {
     pkt
 }
 
-fn decode_first_a_record(resp: &[u8]) -> Option<Ipv4Addr> {
+pub fn decode_first_a_record(resp: &[u8]) -> Option<Ipv4Addr> {
     if resp.len() < 12 {
         return None;
     }

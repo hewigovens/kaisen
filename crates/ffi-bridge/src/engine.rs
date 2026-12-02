@@ -177,13 +177,34 @@ impl KaisenEngine {
             }
         };
 
+        let active_doh_url: Option<&str> = config
+            .default_proxy_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|name| all_profiles.iter().find(|p| p.name.trim() == name))
+            .or(config.default_proxy.as_ref())
+            .and_then(|p| p.doh_url.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         let compiled_rules = compile_rules(
             &config.rules,
             config.geoip_db_path.as_deref(),
             &named_proxies,
         )?;
         let lazy_dns = if compiled_rules.has_geoip_rules() {
-            Some(Arc::new(LazyDnsResolver::new(core_protector.clone())))
+            let resolver = if let Some(doh_url) = active_doh_url {
+                let doh = kaisen_proxy_h2::DohClient::new(doh_url, core_protector.clone())
+                    .map_err(|e| KaisenError::InvalidConfig {
+                        reason: format!("invalid DoH URL '{doh_url}': {e}"),
+                    })?;
+                info!(doh = %doh_url, "using DoH for lazy GeoIP DNS resolution");
+                LazyDnsResolver::with_transport(Arc::new(doh))
+            } else {
+                LazyDnsResolver::new(core_protector.clone())
+            };
+            Some(Arc::new(resolver))
         } else {
             None
         };
@@ -363,6 +384,7 @@ mod tests {
             username: None,
             password: None,
             dialer_proxy: dialer.map(ToString::to_string),
+            doh_url: None,
         }
     }
 
@@ -382,6 +404,7 @@ mod tests {
                 username: Some("admin".to_string()),
                 password: Some("secret".to_string()),
                 dialer_proxy: None,
+                doh_url: None,
             }),
             default_proxy: Some(sample_proxy("vps", "vps.example.com", None)),
             proxy_profiles: vec![],

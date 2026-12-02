@@ -2,11 +2,12 @@ use crate::log_buffer;
 use crate::types::{
     KaisenError, ProxyProfile, ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind,
 };
-use kaisen_proxy_h2::{H2ProxyConfig, H2ProxyOutbound};
+use kaisen_proxy_h2::{DohClient, H2ProxyConfig, H2ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, SocketProtector as CoreSocketProtector, TargetAddr};
 use kaisen_vpn_core::router::IpCidr;
 use kaisen_vpn_core::rules::{
-    parse_country_code, CompiledRuleSet, GeoIpTable, RoutingRule, RuleAction, RuleMatcher,
+    decode_first_a_record, encode_dns_a_query, parse_country_code, CompiledRuleSet, DnsTransport,
+    GeoIpTable, RoutingRule, RuleAction, RuleMatcher,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -28,6 +29,7 @@ fn build_h2_outbound(
     cfg.sni = profile.sni.clone();
     cfg.username = profile.username.clone();
     cfg.password = profile.password.clone();
+    cfg.doh_url = profile.doh_url.clone();
 
     let outbound = H2ProxyOutbound::with_dialer(cfg, protector, dialer).map_err(|e| {
         KaisenError::InvalidConfig {
@@ -217,6 +219,13 @@ pub fn validate_proxy_profile(
         };
     }
 
+    let doh_url = profile
+        .doh_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
     let mut profiles: Vec<ProxyProfile> = all_profiles
         .into_iter()
         .filter(|p| p.name.trim() != target_name && !p.host.trim().is_empty())
@@ -256,29 +265,48 @@ pub fn validate_proxy_profile(
     let start = std::time::Instant::now();
     let probe_target = TargetAddr::Domain("example.com".to_string(), 443);
     let res = rt.block_on(async move {
-        tokio::time::timeout(
+        let connect_res = tokio::time::timeout(
             std::time::Duration::from_secs(6),
             outbound.dial_tcp(probe_target),
         )
-        .await
+        .await;
+        let _stream = match connect_res {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => return Err(e.to_string()),
+            Err(_) => return Err("Timed out after 6s".to_string()),
+        };
+
+        if let Some(url) = doh_url {
+            let doh = DohClient::new(&url, None).map_err(|e| format!("DoH config error: {e}"))?;
+            let query = encode_dns_a_query(0x4b53, "example.com");
+            let resp = doh
+                .query(&query)
+                .await
+                .map_err(|e| format!("Proxy OK, but DoH failed: {e}"))?;
+            if decode_first_a_record(&resp).is_none() {
+                return Err("Proxy OK, but DoH returned no A record".to_string());
+            }
+            return Ok(true);
+        }
+        Ok(false)
     });
     let elapsed_ms = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
 
     match res {
-        Ok(Ok(_stream)) => ProxyValidationResult {
+        Ok(true) => ProxyValidationResult {
+            ok: true,
+            latency_ms: elapsed_ms,
+            message: format!("Connected ({elapsed_ms} ms) · DoH OK"),
+        },
+        Ok(false) => ProxyValidationResult {
             ok: true,
             latency_ms: elapsed_ms,
             message: format!("Connected ({elapsed_ms} ms)"),
         },
-        Ok(Err(e)) => ProxyValidationResult {
+        Err(msg) => ProxyValidationResult {
             ok: false,
             latency_ms: elapsed_ms,
-            message: e.to_string(),
-        },
-        Err(_) => ProxyValidationResult {
-            ok: false,
-            latency_ms: elapsed_ms,
-            message: "Timed out after 6s".to_string(),
+            message: msg,
         },
     }
 }

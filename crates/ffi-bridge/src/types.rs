@@ -22,6 +22,8 @@ pub struct ProxyProfile {
     pub password: Option<String>,
     /// Optional name of another `ProxyProfile` to dial through (HTTP/2 proxy-to-proxy chaining).
     pub dialer_proxy: Option<String>,
+    /// Optional DNS-over-HTTPS URL (e.g. `https://phus.lu/dns-query`).
+    pub doh_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
