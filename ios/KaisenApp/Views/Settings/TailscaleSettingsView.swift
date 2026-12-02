@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TailscaleSettingsView: View {
     @Binding var config: NativeTailscaleSettings
+    @State private var showAuthKey = false
 
     var body: some View {
         Form {
@@ -10,9 +11,27 @@ struct TailscaleSettingsView: View {
             }
 
             Section {
-                SecureField("tskey-auth-...", text: $config.authKey)
+                HStack(spacing: 8) {
+                    Group {
+                        if showAuthKey {
+                            TextField("tskey-auth-...", text: $config.authKey)
+                        } else {
+                            SecureField("tskey-auth-...", text: $config.authKey)
+                        }
+                    }
+                    .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+
+                    Button {
+                        showAuthKey.toggle()
+                    } label: {
+                        Image(systemName: showAuthKey ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showAuthKey ? "Hide Auth Key" : "Show Auth Key")
+                }
             } header: {
                 Text("Auth Key")
             } footer: {

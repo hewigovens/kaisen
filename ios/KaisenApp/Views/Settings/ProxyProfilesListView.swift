@@ -142,6 +142,7 @@ private struct ProxyProfileEditorView: View {
 private struct ProxyProfileFieldsForm: View {
     @Binding var profile: StoredProxyProfile
     let allProfiles: [StoredProxyProfile]
+    @State private var showPassword = false
 
     private var relayCandidates: [StoredProxyProfile] {
         allProfiles.filter { $0.id != profile.id }
@@ -178,12 +179,33 @@ private struct ProxyProfileFieldsForm: View {
                 LabeledContent("Username") {
                     TextField("Optional", text: $profile.username)
                         .multilineTextAlignment(.trailing)
+                        .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
                 LabeledContent("Password") {
-                    SecureField("Optional", text: $profile.password)
+                    HStack(spacing: 8) {
+                        Group {
+                            if showPassword {
+                                TextField("Optional", text: $profile.password)
+                            } else {
+                                SecureField("Optional", text: $profile.password)
+                            }
+                        }
                         .multilineTextAlignment(.trailing)
+                        .textContentType(.password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
+                    }
                 }
             }
 
