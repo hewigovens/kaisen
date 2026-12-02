@@ -24,10 +24,12 @@ struct PooledH2 {
 }
 
 /// Multiplexed HTTP/2 `CONNECT` proxy outbound (RFC 9110 §9.3.6).
+/// Supports optional upstream `dialer` for N-hop proxy-to-proxy chaining.
 pub struct H2ProxyOutbound {
     config: H2ProxyConfig,
     tls_connector: TlsConnector,
     protector: Option<Arc<dyn SocketProtector>>,
+    dialer: Option<Arc<dyn Outbound>>,
     pool: Arc<Mutex<Option<PooledH2>>>,
     generation: Arc<AtomicU64>,
 }
@@ -36,6 +38,14 @@ impl H2ProxyOutbound {
     pub fn new(
         config: H2ProxyConfig,
         protector: Option<Arc<dyn SocketProtector>>,
+    ) -> io::Result<Self> {
+        Self::with_dialer(config, protector, None)
+    }
+
+    pub fn with_dialer(
+        config: H2ProxyConfig,
+        protector: Option<Arc<dyn SocketProtector>>,
+        dialer: Option<Arc<dyn Outbound>>,
     ) -> io::Result<Self> {
         let root_store = match &config.custom_roots {
             Some(roots) => (**roots).clone(),
@@ -57,6 +67,7 @@ impl H2ProxyOutbound {
             config,
             tls_connector: TlsConnector::from(Arc::new(tls_config)),
             protector,
+            dialer,
             pool: Arc::new(Mutex::new(None)),
             generation: Arc::new(AtomicU64::new(1)),
         })
@@ -90,40 +101,56 @@ impl H2ProxyOutbound {
     }
 
     async fn establish_h2_connection(&self, gen: u64) -> io::Result<SendRequest<Bytes>> {
-        let addrs: Vec<_> = tokio::net::lookup_host((self.config.host.as_str(), self.config.port))
-            .await?
-            .collect();
-        if addrs.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::AddrNotAvailable,
-                format!(
-                    "failed to resolve proxy {}:{}",
-                    self.config.host, self.config.port
-                ),
-            ));
-        }
-
-        let mut last_err = None;
-        let mut tcp = None;
-        for addr in addrs {
-            match connect_tcp_protected(addr, self.protector.as_deref()).await {
-                Ok(stream) => {
-                    tcp = Some(stream);
-                    break;
-                }
-                Err(e) => last_err = Some(e),
+        let transport: Box<dyn AsyncReadWrite> = if let Some(ref upstream) = self.dialer {
+            let target = match self.config.host.parse::<std::net::IpAddr>() {
+                Ok(ip) => TargetAddr::Ip(std::net::SocketAddr::new(ip, self.config.port)),
+                Err(_) => TargetAddr::Domain(self.config.host.clone(), self.config.port),
+            };
+            debug!(
+                proxy = %self.config.name,
+                via = upstream.name(),
+                %target,
+                "dialing H2 proxy through upstream proxy"
+            );
+            upstream.dial_tcp(target).await?
+        } else {
+            let addrs: Vec<_> =
+                tokio::net::lookup_host((self.config.host.as_str(), self.config.port))
+                    .await?
+                    .collect();
+            if addrs.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    format!(
+                        "failed to resolve proxy {}:{}",
+                        self.config.host, self.config.port
+                    ),
+                ));
             }
-        }
-        let tcp = tcp.ok_or_else(|| {
-            last_err.unwrap_or_else(|| io::Error::other("failed to connect to H2 proxy"))
-        })?;
+
+            let mut last_err = None;
+            let mut tcp = None;
+            for addr in addrs {
+                match connect_tcp_protected(addr, self.protector.as_deref()).await {
+                    Ok(stream) => {
+                        tcp = Some(stream);
+                        break;
+                    }
+                    Err(e) => last_err = Some(e),
+                }
+            }
+            let tcp = tcp.ok_or_else(|| {
+                last_err.unwrap_or_else(|| io::Error::other("failed to connect to H2 proxy"))
+            })?;
+            Box::new(tcp)
+        };
 
         let sni_host = self.config.sni.as_deref().unwrap_or(&self.config.host);
         let server_name = ServerName::try_from(sni_host.to_owned()).map_err(|e| {
             io::Error::new(io::ErrorKind::InvalidInput, format!("invalid SNI: {e}"))
         })?;
 
-        let tls_stream = self.tls_connector.connect(server_name, tcp).await?;
+        let tls_stream = self.tls_connector.connect(server_name, transport).await?;
         let negotiated = tls_stream.get_ref().1.alpn_protocol();
         if negotiated != Some(b"h2".as_slice()) {
             return Err(io::Error::other(format!(
@@ -243,6 +270,9 @@ impl Outbound for H2ProxyOutbound {
 
     fn on_network_changed(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(ref upstream) = self.dialer {
+            upstream.on_network_changed();
+        }
         let pool = Arc::clone(&self.pool);
         tokio::spawn(async move {
             let mut guard = pool.lock().await;
@@ -419,5 +449,105 @@ mod tests {
             .err()
             .expect("expected auth rejection");
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    async fn spawn_forwarding_h2_proxy() -> MockH2ProxyServer {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert_der = CertificateDer::from(cert.cert.der().to_vec());
+        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+
+        let mut roots = RootCertStore::empty();
+        roots.add(cert_der.clone()).unwrap();
+
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut server_tls = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der], key_der)
+            .unwrap();
+        server_tls.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = TlsAcceptor::from(Arc::new(server_tls));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connections_accepted = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&connections_accepted);
+
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut conn) = h2::server::handshake(tls).await else {
+                        return;
+                    };
+                    while let Some(Ok((req, mut respond))) = conn.accept().await {
+                        let authority = req.uri().authority().unwrap().as_str().to_string();
+                        tokio::spawn(async move {
+                            let Ok(mut upstream) = tokio::net::TcpStream::connect(&authority).await
+                            else {
+                                let resp = Response::builder()
+                                    .status(StatusCode::BAD_GATEWAY)
+                                    .body(())
+                                    .unwrap();
+                                let _ = respond.send_response(resp, true);
+                                return;
+                            };
+                            let resp = Response::builder().status(StatusCode::OK).body(()).unwrap();
+                            let Ok(send) = respond.send_response(resp, false) else {
+                                return;
+                            };
+                            let mut tunnel = H2TunnelStream::new(req.into_body(), send);
+                            let _ = tokio::io::copy_bidirectional(&mut tunnel, &mut upstream).await;
+                        });
+                    }
+                });
+            }
+        });
+
+        MockH2ProxyServer {
+            addr,
+            roots: Arc::new(roots),
+            connections_accepted,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_h2_proxy_to_proxy_chaining() {
+        let proxy_a_server = spawn_forwarding_h2_proxy().await;
+        let proxy_b_server = spawn_mock_h2_proxy(None).await;
+
+        let mut cfg_a = H2ProxyConfig::new("entry-jp", "127.0.0.1", proxy_a_server.addr.port());
+        cfg_a.sni = Some("localhost".to_string());
+        cfg_a.custom_roots = Some(Arc::clone(&proxy_a_server.roots));
+        let proxy_a: Arc<dyn Outbound> = Arc::new(H2ProxyOutbound::new(cfg_a, None).unwrap());
+
+        let mut cfg_b = H2ProxyConfig::new("exit-us", "127.0.0.1", proxy_b_server.addr.port());
+        cfg_b.sni = Some("localhost".to_string());
+        cfg_b.custom_roots = Some(Arc::clone(&proxy_b_server.roots));
+        let proxy_b = H2ProxyOutbound::with_dialer(cfg_b, None, Some(proxy_a)).unwrap();
+
+        let mut stream = proxy_b
+            .dial_tcp(TargetAddr::Domain("api.example.com".into(), 443))
+            .await
+            .unwrap();
+        stream.write_all(b"chained-hello").await.unwrap();
+        stream.shutdown().await.unwrap();
+
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.unwrap();
+        assert_eq!(resp, b"api.example.com:443|chained-hello");
+        assert_eq!(
+            proxy_a_server.connections_accepted.load(Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            proxy_b_server.connections_accepted.load(Ordering::SeqCst),
+            1
+        );
     }
 }

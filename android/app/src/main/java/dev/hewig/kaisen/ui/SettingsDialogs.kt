@@ -13,6 +13,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.StoredProxy
+import dev.hewig.kaisen.data.StoredRule
+import dev.hewig.kaisen.data.StoredRuleAction
+import dev.hewig.kaisen.data.StoredRuleKind
 
 internal fun portNumber(text: String) = text.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -79,6 +82,7 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, secre
 @Composable
 internal fun ProxyEditor(
     profile: StoredProxy,
+    relayCandidates: List<StoredProxy>,
     dismiss: () -> Unit,
     save: (StoredProxy) -> Unit,
     delete: (() -> Unit)?,
@@ -107,6 +111,67 @@ internal fun ProxyEditor(
         Field("TLS server name (optional)", draft.sni, { draft = draft.copy(sni = it) })
         Field("Username", draft.username, { draft = draft.copy(username = it) })
         Field("Password", draft.password, { draft = draft.copy(password = it) }, secret = true)
+        if (relayCandidates.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Relay proxy (chaining)", style = MaterialTheme.typography.labelLarge)
+            ProxyChoice("Direct", draft.dialerProxyId == null, { draft = draft.copy(dialerProxyId = null) })
+            relayCandidates.forEach { candidate ->
+                ProxyChoice(
+                    candidate.displayName,
+                    draft.dialerProxyId == candidate.id,
+                    { draft = draft.copy(dialerProxyId = candidate.id) },
+                )
+            }
+        }
         delete?.let { TextButton(onClick = it) { Text("Delete profile", color = MaterialTheme.colorScheme.error) } }
+    }
+}
+
+@Composable
+internal fun RuleEditor(
+    profiles: List<StoredProxy>,
+    dismiss: () -> Unit,
+    save: (StoredRule) -> Unit,
+) {
+    var kind by remember { mutableStateOf(StoredRuleKind.DOMAIN_SUFFIX) }
+    var value by remember { mutableStateOf("") }
+    var action by remember { mutableStateOf(StoredRuleAction.DIRECT) }
+    var targetProxyId by remember { mutableStateOf<String?>(null) }
+
+    Editor(
+        "Add routing rule",
+        dismiss,
+        value.trim().isNotEmpty(),
+        {
+            val trimmed = value.trim()
+            val normalized = if (kind == StoredRuleKind.GEOIP) trimmed.uppercase() else trimmed
+            save(
+                StoredRule(
+                    kind = kind,
+                    value = normalized,
+                    action = action,
+                    targetProxyId = if (action == StoredRuleAction.PROXY) targetProxyId else null,
+                ),
+            )
+        },
+    ) {
+        Text("Match type", style = MaterialTheme.typography.labelLarge)
+        StoredRuleKind.entries.forEach { item ->
+            ProxyChoice(item.label, kind == item, { kind = item })
+        }
+        Field(kind.placeholder, value, { value = it })
+        Spacer(Modifier.height(4.dp))
+        Text("Action", style = MaterialTheme.typography.labelLarge)
+        StoredRuleAction.entries.forEach { item ->
+            ProxyChoice(item.label, action == item, { action = item })
+        }
+        if (action == StoredRuleAction.PROXY && profiles.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Target proxy", style = MaterialTheme.typography.labelLarge)
+            ProxyChoice("Default", targetProxyId == null, { targetProxyId = null })
+            profiles.forEach { p ->
+                ProxyChoice(p.displayName, targetProxyId == p.id, { targetProxyId = p.id })
+            }
+        }
     }
 }

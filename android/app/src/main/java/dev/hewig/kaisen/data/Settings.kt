@@ -1,6 +1,7 @@
 package dev.hewig.kaisen.data
 
 import android.content.Context
+import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -8,6 +9,9 @@ import kotlinx.serialization.json.Json
 import uniffi.kaisen_ffi.KaisenConfig
 import uniffi.kaisen_ffi.PortForward
 import uniffi.kaisen_ffi.ProxyProfile
+import uniffi.kaisen_ffi.RoutingRuleConfig
+import uniffi.kaisen_ffi.RuleActionKind
+import uniffi.kaisen_ffi.RuleKind
 
 @Serializable
 data class StoredProxy(
@@ -18,18 +22,44 @@ data class StoredProxy(
     val sni: String = "",
     val username: String = "",
     val password: String = "",
+    val dialerProxyId: String? = null,
 ) {
     val displayName get() = name.ifBlank { host }
 
-    fun profile() = ProxyProfile(
-        displayName,
-        host,
-        port.toUShort(),
-        sni.ifBlank { null },
-        username.ifEmpty { null },
-        password.ifEmpty { null },
+    fun profile(nameById: Map<String, String>) = ProxyProfile(
+        name = displayName,
+        host = host,
+        port = port.toUShort(),
+        sni = sni.ifBlank { null },
+        username = username.ifEmpty { null },
+        password = password.ifEmpty { null },
+        dialerProxy = dialerProxyId?.let { nameById[it] },
     )
 }
+
+@Serializable
+enum class StoredRuleKind(val label: String, val placeholder: String) {
+    DOMAIN_SUFFIX("Domain Suffix", "example.com"),
+    DOMAIN_EXACT("Domain Exact", "api.example.com"),
+    IP_CIDR("IP CIDR", "203.0.113.0/24"),
+    GEOIP("GeoIP", "CN"),
+}
+
+@Serializable
+enum class StoredRuleAction(val label: String) {
+    DIRECT("Direct"),
+    PROXY("Proxy"),
+    REJECT("Reject"),
+}
+
+@Serializable
+data class StoredRule(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: StoredRuleKind = StoredRuleKind.DOMAIN_SUFFIX,
+    val value: String = "",
+    val action: StoredRuleAction = StoredRuleAction.DIRECT,
+    val targetProxyId: String? = null,
+)
 
 @Serializable
 data class Forward(val virtual: Int, val local: Int)
@@ -43,19 +73,62 @@ data class Settings(
     val profiles: List<StoredProxy> = emptyList(),
     val selected: String? = null,
     val bypass: List<String> = listOf("local"),
+    val bypassCN: Boolean = false,
+    val bypassJP: Boolean = false,
+    val rules: List<StoredRule> = emptyList(),
 ) {
     val proxy get() = profiles.firstOrNull { it.id == selected }
 
-    fun config(context: Context) = KaisenConfig(
-        localDevCidr = cidr,
-        localDevPorts = emptyList(),
-        portForwards = forwards.map { PortForward(it.virtual.toUShort(), it.local.toUShort()) },
-        tailnetProxy = null,
-        defaultProxy = proxy?.profile(),
-        bypassDomains = bypass,
-        tailscaleAuthKey = authKey.takeIf { tailscale && it.isNotBlank() },
-        stateDir = context.filesDir.absolutePath,
-    )
+    fun config(context: Context): KaisenConfig {
+        val validProfiles = profiles.filter { it.host.isNotBlank() }
+        val nameById = validProfiles.associate { it.id to it.displayName }
+        val ffiProfiles = validProfiles.map { it.profile(nameById) }
+
+        val compiledRules = buildList {
+            if (bypassCN) {
+                add(RoutingRuleConfig(RuleKind.DOMAIN_SUFFIX, "cn", RuleActionKind.DIRECT, null))
+                add(RoutingRuleConfig(RuleKind.GEO_IP, "CN", RuleActionKind.DIRECT, null))
+            }
+            if (bypassJP) {
+                add(RoutingRuleConfig(RuleKind.DOMAIN_SUFFIX, "jp", RuleActionKind.DIRECT, null))
+                add(RoutingRuleConfig(RuleKind.GEO_IP, "JP", RuleActionKind.DIRECT, null))
+            }
+            for (rule in rules) {
+                val value = rule.value.trim()
+                if (value.isEmpty()) continue
+                val kind = when (rule.kind) {
+                    StoredRuleKind.DOMAIN_SUFFIX -> RuleKind.DOMAIN_SUFFIX
+                    StoredRuleKind.DOMAIN_EXACT -> RuleKind.DOMAIN_EXACT
+                    StoredRuleKind.IP_CIDR -> RuleKind.IP_CIDR
+                    StoredRuleKind.GEOIP -> RuleKind.GEO_IP
+                }
+                val action = when (rule.action) {
+                    StoredRuleAction.DIRECT -> RuleActionKind.DIRECT
+                    StoredRuleAction.PROXY -> RuleActionKind.PROXY
+                    StoredRuleAction.REJECT -> RuleActionKind.REJECT
+                }
+                val targetProxy = if (action == RuleActionKind.PROXY) rule.targetProxyId?.let { nameById[it] } else null
+                add(RoutingRuleConfig(kind, value, action, targetProxy))
+            }
+        }
+
+        val geoipPath = File(context.filesDir, "geoip.bin").takeIf { it.exists() }?.absolutePath
+
+        return KaisenConfig(
+            localDevCidr = cidr,
+            localDevPorts = emptyList(),
+            portForwards = forwards.map { PortForward(it.virtual.toUShort(), it.local.toUShort()) },
+            tailnetProxy = null,
+            defaultProxy = null,
+            proxyProfiles = ffiProfiles,
+            defaultProxyName = proxy?.takeIf { it.host.isNotBlank() }?.displayName,
+            rules = compiledRules,
+            geoipDbPath = geoipPath,
+            bypassDomains = bypass,
+            tailscaleAuthKey = authKey.takeIf { tailscale && it.isNotBlank() },
+            stateDir = context.filesDir.absolutePath,
+        )
+    }
 
     fun save(context: Context) {
         val encrypted = copy(

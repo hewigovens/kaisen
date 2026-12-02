@@ -190,6 +190,7 @@ mod macos {
                     sni: env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty()),
                     username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
                     password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),
+                    dialer_proxy: None,
                 }
             });
 
@@ -199,6 +200,10 @@ mod macos {
             port_forwards: vec![],
             tailnet_proxy: default_proxy.clone(),
             default_proxy,
+            proxy_profiles: vec![],
+            default_proxy_name: None,
+            rules: vec![],
+            geoip_db_path: None,
             bypass_domains: vec!["local".to_string()],
             tailscale_auth_key: None,
             state_dir: None,

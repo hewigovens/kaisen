@@ -34,7 +34,7 @@ struct ProxyProfilesListView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(profile.displayName)
                                         .foregroundStyle(.primary)
-                                    Text(profile.addressText)
+                                    Text(subtitle(for: profile))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -50,7 +50,7 @@ struct ProxyProfilesListView: View {
                         .buttonStyle(.plain)
 
                         NavigationLink {
-                            ProxyProfileEditorView(profile: $profile)
+                            ProxyProfileEditorView(profile: $profile, allProfiles: profiles)
                         } label: {
                             Image(systemName: "info.circle")
                                 .foregroundStyle(.tint)
@@ -59,8 +59,13 @@ struct ProxyProfilesListView: View {
                     }
                 }
                 .onDelete { offsets in
-                    let deletedIDs = offsets.map { profiles[$0].id }
+                    let deletedIDs = Set(offsets.map { profiles[$0].id })
                     profiles.remove(atOffsets: offsets)
+                    for idx in profiles.indices {
+                        if let dialer = profiles[idx].dialerProxyID, deletedIDs.contains(dialer) {
+                            profiles[idx].dialerProxyID = nil
+                        }
+                    }
                     if let sel = selectedProfileID, deletedIDs.contains(sel) {
                         selectedProfileID = profiles.first?.id
                     }
@@ -77,7 +82,7 @@ struct ProxyProfilesListView: View {
         .navigationTitle("HTTP/2 Proxy")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $addingProfile) { draft in
-            NewProxyProfileSheet(draft: draft) { created in
+            NewProxyProfileSheet(draft: draft, allProfiles: profiles) { created in
                 profiles.append(created)
                 if selectedProfileID == nil {
                     selectedProfileID = created.id
@@ -85,16 +90,26 @@ struct ProxyProfilesListView: View {
             }
         }
     }
+
+    private func subtitle(for profile: StoredProxyProfile) -> String {
+        if let dialerID = profile.dialerProxyID,
+           let dialer = profiles.first(where: { $0.id == dialerID })
+        {
+            return "\(profile.addressText) · via \(dialer.displayName)"
+        }
+        return profile.addressText
+    }
 }
 
 private struct NewProxyProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: StoredProxyProfile
+    let allProfiles: [StoredProxyProfile]
     let onSave: (StoredProxyProfile) -> Void
 
     var body: some View {
         NavigationStack {
-            ProxyProfileFieldsForm(profile: $draft)
+            ProxyProfileFieldsForm(profile: $draft, allProfiles: allProfiles)
                 .navigationTitle("New Proxy Profile")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -115,9 +130,10 @@ private struct NewProxyProfileSheet: View {
 
 private struct ProxyProfileEditorView: View {
     @Binding var profile: StoredProxyProfile
+    let allProfiles: [StoredProxyProfile]
 
     var body: some View {
-        ProxyProfileFieldsForm(profile: $profile)
+        ProxyProfileFieldsForm(profile: $profile, allProfiles: allProfiles)
             .navigationTitle(profile.displayName)
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -125,6 +141,11 @@ private struct ProxyProfileEditorView: View {
 
 private struct ProxyProfileFieldsForm: View {
     @Binding var profile: StoredProxyProfile
+    let allProfiles: [StoredProxyProfile]
+
+    private var relayCandidates: [StoredProxyProfile] {
+        allProfiles.filter { $0.id != profile.id }
+    }
 
     var body: some View {
         Form {
@@ -163,6 +184,17 @@ private struct ProxyProfileFieldsForm: View {
                 LabeledContent("Password") {
                     SecureField("Optional", text: $profile.password)
                         .multilineTextAlignment(.trailing)
+                }
+            }
+
+            if !relayCandidates.isEmpty {
+                Section("Chaining") {
+                    Picker("Relay Proxy", selection: $profile.dialerProxyID) {
+                        Text("Direct").tag(UUID?.none)
+                        ForEach(relayCandidates) { candidate in
+                            Text(candidate.displayName).tag(Optional(candidate.id))
+                        }
+                    }
                 }
             }
         }

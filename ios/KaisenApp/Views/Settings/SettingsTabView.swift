@@ -50,6 +50,17 @@ struct SettingsTabView: View {
 
                 Section("Routing") {
                     NavigationLink {
+                        RoutingRulesView(settings: $settings)
+                    } label: {
+                        SettingsRowLabel(
+                            icon: "list.bullet.rectangle",
+                            color: .teal,
+                            title: "Routing Rules",
+                            value: settings.routingSummaryText
+                        )
+                    }
+
+                    NavigationLink {
                         BypassDomainsView(domains: $settings.bypassDomains)
                     } label: {
                         SettingsRowLabel(

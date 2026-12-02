@@ -248,7 +248,14 @@ fn spawn_tcp_bridge(
             _ => None,
         };
 
-        let (kind, outbound, target) = router.route(flow.dst_ip, resolved_domain, flow.dst_port);
+        let Some((kind, outbound, target)) = router
+            .route_async(flow.dst_ip, resolved_domain, flow.dst_port)
+            .await
+        else {
+            trace!(dst = %flow.dst_ip, port = flow.dst_port, "TCP flow rejected by rule");
+            let _ = to_stack_tx.send(BridgeToStack::Close { handle }).await;
+            return;
+        };
         trace!(?kind, outbound = outbound.name(), %target, "dialing TCP flow");
 
         let stream = match outbound.dial_tcp(target.clone()).await {

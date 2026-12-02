@@ -12,6 +12,9 @@ import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Forward
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.data.StoredProxy
+import dev.hewig.kaisen.data.StoredRule
+import dev.hewig.kaisen.data.StoredRuleAction
+import dev.hewig.kaisen.data.StoredRuleKind
 
 private const val TAILSCALE_KEYS_URL = "https://login.tailscale.com/admin/settings/keys"
 
@@ -45,19 +48,59 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
     Section("HTTP/2 Proxy") {
         ProxyChoice("Off", settings.selected == null, { update(settings.copy(selected = null)) })
         settings.profiles.forEach { profile ->
+            val relay = profile.dialerProxyId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
+            val address = if (relay != null) "${profile.host}:${profile.port} · via ${relay.displayName}" else "${profile.host}:${profile.port}"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     ProxyChoice(
                         profile.displayName,
                         settings.selected == profile.id,
                         { update(settings.copy(selected = profile.id)) },
-                        "${profile.host}:${profile.port}",
+                        address,
                     )
                 }
                 TextButton(onClick = { editing = profile }) { Text("Edit") }
             }
         }
         TextButton(onClick = { editing = StoredProxy() }) { Text("Add profile") }
+    }
+
+    Section("Routing Rules") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Bypass China (CN)", Modifier.weight(1f))
+            Switch(
+                settings.bypassCN,
+                { update(settings.copy(bypassCN = it)) },
+                modifier = Modifier.semantics { contentDescription = "Bypass China" },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Bypass Japan (JP)", Modifier.weight(1f))
+            Switch(
+                settings.bypassJP,
+                { update(settings.copy(bypassJP = it)) },
+                modifier = Modifier.semantics { contentDescription = "Bypass Japan" },
+            )
+        }
+        settings.rules.forEach { rule ->
+            val target = when (rule.action) {
+                StoredRuleAction.DIRECT -> "Direct"
+                StoredRuleAction.REJECT -> "Reject"
+                StoredRuleAction.PROXY -> rule.targetProxyId
+                    ?.let { id -> settings.profiles.firstOrNull { it.id == id }?.displayName }
+                    ?: "Default Proxy"
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(rule.value)
+                    Text("${rule.kind.label} → $target", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { update(settings.copy(rules = settings.rules - rule)) }) {
+                    Text("Remove")
+                }
+            }
+        }
+        TextButton(onClick = { dialog = "rule" }) { Text("Add rule") }
     }
 
     Section("Localhost") {
@@ -129,12 +172,23 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                 if (duplicate) Text("This virtual port already has a forward.")
             }
         }
+        "rule" -> {
+            RuleEditor(
+                profiles = settings.profiles,
+                dismiss = dismiss,
+                save = { newRule ->
+                    update(settings.copy(rules = settings.rules + newRule))
+                    dismiss()
+                },
+            )
+        }
     }
 
     editing?.let { profile ->
         val exists = settings.profiles.any { it.id == profile.id }
         ProxyEditor(
             profile,
+            settings.profiles.filterNot { it.id == profile.id },
             { editing = null },
             { saved ->
                 val profiles = if (exists) settings.profiles.map { if (it.id == saved.id) saved else it }
@@ -145,7 +199,9 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
             if (exists) ({
                 update(
                     settings.copy(
-                        profiles = settings.profiles.filterNot { it.id == profile.id },
+                        profiles = settings.profiles
+                            .filterNot { it.id == profile.id }
+                            .map { if (it.dialerProxyId == profile.id) it.copy(dialerProxyId = null) else it },
                         selected = settings.selected.takeUnless { it == profile.id },
                     ),
                 )

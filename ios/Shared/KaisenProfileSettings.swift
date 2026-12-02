@@ -8,6 +8,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
     var sni: String
     var username: String
     var password: String
+    var dialerProxyID: UUID? = nil
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,9 +27,61 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
             port: 443,
             sni: "",
             username: "",
-            password: ""
+            password: "",
+            dialerProxyID: nil
         )
     }
+}
+
+enum StoredRuleKind: String, Codable, CaseIterable, Identifiable {
+    case domainSuffix
+    case domainExact
+    case ipCidr
+    case geoIp
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .domainSuffix: return "Domain Suffix"
+        case .domainExact: return "Domain Exact"
+        case .ipCidr: return "IP CIDR"
+        case .geoIp: return "GeoIP"
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .domainSuffix: return "example.com"
+        case .domainExact: return "api.example.com"
+        case .ipCidr: return "203.0.113.0/24"
+        case .geoIp: return "CN"
+        }
+    }
+}
+
+enum StoredRuleAction: String, Codable, CaseIterable, Identifiable {
+    case direct
+    case proxy
+    case reject
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .direct: return "Direct"
+        case .proxy: return "Proxy"
+        case .reject: return "Reject"
+        }
+    }
+}
+
+struct StoredRoutingRule: Codable, Equatable, Identifiable {
+    var id: UUID = UUID()
+    var kind: StoredRuleKind
+    var value: String
+    var action: StoredRuleAction
+    var targetProxyID: UUID? = nil
 }
 
 struct StoredPortForward: Codable, Equatable, Identifiable {
@@ -59,10 +112,48 @@ struct KaisenProfileSettings: Codable, Equatable {
     var proxyProfiles: [StoredProxyProfile]
     var selectedProxyProfileID: UUID?
     var bypassDomains: [String]
+    var bypassCN: Bool
+    var bypassJP: Bool
+    var customRules: [StoredRoutingRule]
 
     private static let tailscaleAuthKeyAccount = "tailscale.authKey"
     private static func proxyPasswordAccount(id: UUID) -> String {
         "proxy.password.\(id.uuidString)"
+    }
+
+    init(
+        localDevCidr: String,
+        portForwards: [StoredPortForward],
+        nativeTailscale: NativeTailscaleSettings,
+        proxyProfiles: [StoredProxyProfile],
+        selectedProxyProfileID: UUID?,
+        bypassDomains: [String],
+        bypassCN: Bool = false,
+        bypassJP: Bool = false,
+        customRules: [StoredRoutingRule] = []
+    ) {
+        self.localDevCidr = localDevCidr
+        self.portForwards = portForwards
+        self.nativeTailscale = nativeTailscale
+        self.proxyProfiles = proxyProfiles
+        self.selectedProxyProfileID = selectedProxyProfileID
+        self.bypassDomains = bypassDomains
+        self.bypassCN = bypassCN
+        self.bypassJP = bypassJP
+        self.customRules = customRules
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        localDevCidr = try c.decodeIfPresent(String.self, forKey: .localDevCidr) ?? "10.7.0.0/24"
+        portForwards = try c.decodeIfPresent([StoredPortForward].self, forKey: .portForwards) ?? []
+        nativeTailscale = try c.decodeIfPresent(NativeTailscaleSettings.self, forKey: .nativeTailscale) ?? .default
+        proxyProfiles = try c.decodeIfPresent([StoredProxyProfile].self, forKey: .proxyProfiles) ?? []
+        selectedProxyProfileID = try c.decodeIfPresent(UUID.self, forKey: .selectedProxyProfileID)
+        bypassDomains = try c.decodeIfPresent([String].self, forKey: .bypassDomains) ?? ["local"]
+        bypassCN = try c.decodeIfPresent(Bool.self, forKey: .bypassCN) ?? false
+        bypassJP = try c.decodeIfPresent(Bool.self, forKey: .bypassJP) ?? false
+        customRules = try c.decodeIfPresent([StoredRoutingRule].self, forKey: .customRules) ?? []
     }
 
     var activeProxyProfile: StoredProxyProfile? {
@@ -79,13 +170,24 @@ struct KaisenProfileSettings: Codable, Equatable {
         return "Off"
     }
 
+    var routingSummaryText: String {
+        var parts: [String] = []
+        if bypassCN { parts.append("CN") }
+        if bypassJP { parts.append("JP") }
+        if !customRules.isEmpty { parts.append("\(customRules.count)") }
+        return parts.isEmpty ? "Default" : parts.joined(separator: " · ")
+    }
+
     static let `default` = KaisenProfileSettings(
         localDevCidr: "10.7.0.0/24",
         portForwards: [],
         nativeTailscale: .default,
         proxyProfiles: [],
         selectedProxyProfileID: nil,
-        bypassDomains: ["local"]
+        bypassDomains: ["local"],
+        bypassCN: false,
+        bypassJP: false,
+        customRules: []
     )
 
     static func load() -> KaisenProfileSettings {

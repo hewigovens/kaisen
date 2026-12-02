@@ -106,24 +106,66 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func buildKaisenConfig(from settings: KaisenProfileSettings) -> KaisenConfig {
-        let defaultProxy: ProxyProfile? = settings.activeProxyProfile.map { profile in
-            ProxyProfile(
+        let validProfiles = settings.proxyProfiles.filter {
+            !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let nameByID = Dictionary(uniqueKeysWithValues: validProfiles.map { ($0.id, $0.displayName) })
+
+        let ffiProfiles: [ProxyProfile] = validProfiles.map { profile in
+            let dialerName = profile.dialerProxyID.flatMap { nameByID[$0] }
+            return ProxyProfile(
                 name: profile.displayName,
                 host: profile.host,
                 port: profile.port,
                 sni: profile.sni.isEmpty ? nil : profile.sni,
                 username: profile.username.isEmpty ? nil : profile.username,
-                password: profile.password.isEmpty ? nil : profile.password
+                password: profile.password.isEmpty ? nil : profile.password,
+                dialerProxy: dialerName
             )
+        }
+
+        let defaultProxyName = settings.activeProxyProfile?.displayName
+
+        var rules: [RoutingRuleConfig] = []
+        if settings.bypassCN {
+            rules.append(RoutingRuleConfig(kind: .domainSuffix, value: "cn", action: .direct, targetProxy: nil))
+            rules.append(RoutingRuleConfig(kind: .geoIp, value: "CN", action: .direct, targetProxy: nil))
+        }
+        if settings.bypassJP {
+            rules.append(RoutingRuleConfig(kind: .domainSuffix, value: "jp", action: .direct, targetProxy: nil))
+            rules.append(RoutingRuleConfig(kind: .geoIp, value: "JP", action: .direct, targetProxy: nil))
+        }
+        for rule in settings.customRules {
+            let trimmed = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let kind: RuleKind
+            switch rule.kind {
+            case .domainExact: kind = .domainExact
+            case .domainSuffix: kind = .domainSuffix
+            case .ipCidr: kind = .ipCidr
+            case .geoIp: kind = .geoIp
+            }
+            let action: RuleActionKind
+            switch rule.action {
+            case .direct: action = .direct
+            case .proxy: action = .proxy
+            case .reject: action = .reject
+            }
+            let targetProxy = (action == .proxy) ? rule.targetProxyID.flatMap { nameByID[$0] } : nil
+            rules.append(RoutingRuleConfig(kind: kind, value: trimmed, action: action, targetProxy: targetProxy))
         }
 
         let forwards = settings.portForwards.map {
             PortForward(virtualPort: $0.virtualPort, localPort: $0.localPort)
         }
 
-        let stateDir = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
-            .path
+        let containerURL = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)
+        let stateDir = containerURL?.path
+        let geoipPath: String? = [
+            containerURL?.appendingPathComponent("geoip.bin").path,
+            Bundle.main.path(forResource: "geoip", ofType: "bin"),
+        ].compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0) }
 
         let authKey: String? = settings.nativeTailscale.enabled && !settings.nativeTailscale.authKey.isEmpty
             ? settings.nativeTailscale.authKey
@@ -134,7 +176,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             localDevPorts: [],
             portForwards: forwards,
             tailnetProxy: nil,
-            defaultProxy: defaultProxy,
+            defaultProxy: nil,
+            proxyProfiles: ffiProfiles,
+            defaultProxyName: defaultProxyName,
+            rules: rules,
+            geoipDbPath: geoipPath,
             bypassDomains: settings.bypassDomains,
             tailscaleAuthKey: authKey,
             stateDir: stateDir

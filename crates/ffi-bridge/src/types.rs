@@ -2,14 +2,14 @@ use kaisen_vpn_core::outbound::SocketProtector as CoreSocketProtector;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum KaisenError {
-    #[error("invalid configuration: {message}")]
-    InvalidConfig { message: String },
+    #[error("invalid configuration: {reason}")]
+    InvalidConfig { reason: String },
     #[error("tunnel already running")]
     AlreadyRunning,
-    #[error("failed to start tunnel: {message}")]
-    StartFailed { message: String },
-    #[error("runtime initialization failed: {message}")]
-    RuntimeFailed { message: String },
+    #[error("failed to start tunnel: {reason}")]
+    StartFailed { reason: String },
+    #[error("runtime initialization failed: {reason}")]
+    RuntimeFailed { reason: String },
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -20,6 +20,33 @@ pub struct ProxyProfile {
     pub sni: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Optional name of another `ProxyProfile` to dial through (HTTP/2 proxy-to-proxy chaining).
+    pub dialer_proxy: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RuleKind {
+    DomainExact,
+    DomainSuffix,
+    IpCidr,
+    GeoIp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RuleActionKind {
+    Direct,
+    Proxy,
+    Reject,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RoutingRuleConfig {
+    pub kind: RuleKind,
+    pub value: String,
+    pub action: RuleActionKind,
+    /// Optional target proxy name when `action == RuleActionKind::Proxy`.
+    /// When `None` or empty, routes to the default proxy.
+    pub target_proxy: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -40,6 +67,14 @@ pub struct KaisenConfig {
     pub tailnet_proxy: Option<ProxyProfile>,
     /// Optional HTTP/2 proxy profile for general internet traffic.
     pub default_proxy: Option<ProxyProfile>,
+    /// Additional named HTTP/2 proxy profiles (used for proxy chaining and per-rule routing).
+    pub proxy_profiles: Vec<ProxyProfile>,
+    /// Optional default proxy name in `proxy_profiles` (takes precedence over `default_proxy`).
+    pub default_proxy_name: Option<String>,
+    /// Ordered custom routing rules evaluated after LocalDev / Tailnet / LAN rules.
+    pub rules: Vec<RoutingRuleConfig>,
+    /// Optional path to a compact `KGEO` binary GeoIP database (`geoip.bin`).
+    pub geoip_db_path: Option<String>,
     /// Additional domains that bypass the proxy and connect directly.
     pub bypass_domains: Vec<String>,
     /// Optional Tailscale Auth Key (`tskey-auth-...`) for `native-tailscale`.
