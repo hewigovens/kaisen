@@ -1,13 +1,18 @@
 package dev.hewig.kaisen.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Forward
 import dev.hewig.kaisen.data.Settings
@@ -15,6 +20,8 @@ import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.StoredRule
 import dev.hewig.kaisen.data.StoredRuleAction
 import dev.hewig.kaisen.data.StoredRuleKind
+import uniffi.kaisen_ffi.clearRecentLogs
+import uniffi.kaisen_ffi.getRecentLogs
 
 private const val TAILSCALE_KEYS_URL = "https://login.tailscale.com/admin/settings/keys"
 
@@ -122,6 +129,10 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
         TextButton(onClick = { dialog = "domains" }) { Text("Edit domains") }
     }
 
+    Section("Diagnostics") {
+        TextButton(onClick = { dialog = "logs" }) { Text("View debug logs") }
+    }
+
     val dismiss = { dialog = null }
     when (dialog) {
         "auth" -> {
@@ -180,6 +191,41 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                     update(settings.copy(rules = settings.rules + newRule))
                     dismiss()
                 },
+            )
+        }
+        "logs" -> {
+            val clipboard = LocalClipboardManager.current
+            var logs by remember { mutableStateOf(runCatching { getRecentLogs() }.getOrDefault(emptyList())) }
+            AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text("Debug Logs") },
+                text = {
+                    val content = if (logs.isEmpty()) "No logs yet." else logs.joinToString("\n")
+                    Text(
+                        content,
+                        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { logs = runCatching { getRecentLogs() }.getOrDefault(emptyList()) }) {
+                            Text("Refresh")
+                        }
+                        TextButton(
+                            onClick = { clipboard.setText(AnnotatedString(logs.joinToString("\n"))) },
+                            enabled = logs.isNotEmpty(),
+                        ) { Text("Copy") }
+                        TextButton(
+                            onClick = {
+                                runCatching { clearRecentLogs() }
+                                logs = emptyList()
+                            },
+                            enabled = logs.isNotEmpty(),
+                        ) { Text("Clear") }
+                    }
+                },
+                dismissButton = { TextButton(onClick = dismiss) { Text("Close") } },
             )
         }
     }

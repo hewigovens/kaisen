@@ -47,6 +47,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(nil)
             } catch {
                 self.logger.error("Failed to start KaisenEngine: \(error.localizedDescription)")
+                self.persistLogsSnapshot(extraLine: "PacketTunnel start failed: \(error.localizedDescription)")
                 completionHandler(error)
             }
         }
@@ -57,6 +58,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler: @escaping () -> Void
     ) {
         logger.info("Stopping KaisenEngine (reason=\(reason.rawValue))")
+        persistLogsSnapshot(extraLine: "PacketTunnel stopped (reason=\(reason.rawValue))")
         pathMonitor?.cancel()
         pathMonitor = nil
         engine?.stop()
@@ -66,7 +68,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         guard let completionHandler else { return }
-        if String(data: messageData, encoding: .utf8) == "stats", let engine {
+        let cmd = String(data: messageData, encoding: .utf8)
+        switch cmd {
+        case "stats":
+            guard let engine else {
+                completionHandler(nil)
+                return
+            }
             let s = engine.stats()
             let payload = TunnelStatsPayload(
                 bytesTx: s.bytesTx,
@@ -76,9 +84,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 dnsQueries: s.dnsQueries
             )
             completionHandler(try? JSONEncoder().encode(payload))
-        } else {
+        case "logs":
+            let logs = getRecentLogs()
+            completionHandler(try? JSONEncoder().encode(logs))
+        case "clear_logs":
+            clearRecentLogs()
+            if let url = sharedLogURL() {
+                try? FileManager.default.removeItem(at: url)
+            }
+            completionHandler(Data())
+        default:
             completionHandler(nil)
         }
+    }
+
+    private func sharedLogURL() -> URL? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
+            .appendingPathComponent("kaisen.log")
+    }
+
+    private func persistLogsSnapshot(extraLine: String? = nil) {
+        guard let url = sharedLogURL() else { return }
+        var lines = getRecentLogs()
+        if let extraLine {
+            lines.append(extraLine)
+        }
+        let text = lines.joined(separator: "\n")
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func buildNetworkSettings(settings: KaisenProfileSettings) -> NEPacketTunnelNetworkSettings {

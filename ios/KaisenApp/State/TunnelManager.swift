@@ -115,6 +115,65 @@ final class TunnelManager {
         stats = .zero
     }
 
+    func fetchLogs() async -> [String] {
+        if let session = manager?.connection as? NETunnelProviderSession,
+           isConnectedOrConnecting,
+           let msg = "logs".data(using: .utf8)
+        {
+            let live: [String]? = await withCheckedContinuation { continuation in
+                do {
+                    try session.sendProviderMessage(msg) { data in
+                        if let data,
+                           let decoded = try? JSONDecoder().decode([String].self, from: data)
+                        {
+                            continuation.resume(returning: decoded)
+                        } else {
+                            continuation.resume(returning: nil)
+                        }
+                    }
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+            if let live, !live.isEmpty {
+                return live
+            }
+        }
+
+        if let url = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
+            .appendingPathComponent("kaisen.log"),
+           let text = try? String(contentsOf: url, encoding: .utf8)
+        {
+            return text.split(separator: "\n").map(String.init)
+        }
+
+        return []
+    }
+
+    func clearLogs() async {
+        if let session = manager?.connection as? NETunnelProviderSession,
+           isConnectedOrConnecting,
+           let msg = "clear_logs".data(using: .utf8)
+        {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                do {
+                    try session.sendProviderMessage(msg) { _ in
+                        continuation.resume()
+                    }
+                } catch {
+                    continuation.resume()
+                }
+            }
+        }
+        if let url = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
+            .appendingPathComponent("kaisen.log")
+        {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     private func updateStatsPolling() {
         statsTimer?.invalidate()
         statsTimer = nil

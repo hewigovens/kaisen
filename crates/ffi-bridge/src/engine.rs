@@ -1,3 +1,4 @@
+use crate::log_buffer;
 use crate::types::{
     FfiProtectorAdapter, KaisenConfig, KaisenError, ProxyProfile, RoutingRuleConfig,
     RuleActionKind, RuleKind, SocketProtector, TunnelStats,
@@ -21,7 +22,7 @@ use std::sync::Arc;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tracing::warn;
+use tracing::{info, warn};
 
 struct RunningTunnel {
     shutdown_tx: watch::Sender<bool>,
@@ -44,6 +45,14 @@ impl KaisenEngine {
         config: KaisenConfig,
         protector: Option<Box<dyn SocketProtector>>,
     ) -> Result<Arc<Self>, KaisenError> {
+        log_buffer::init_logging();
+        info!(
+            profiles = config.proxy_profiles.len(),
+            default_proxy = config.default_proxy_name.as_deref().unwrap_or("none"),
+            rules = config.rules.len(),
+            geoip = config.geoip_db_path.is_some(),
+            "initializing KaisenEngine"
+        );
         let runtime = RuntimeBuilder::new_multi_thread()
             .worker_threads(2)
             .thread_name("kaisen-rt")

@@ -12,7 +12,7 @@ struct ContentView: View {
                 }
                 .tag(0)
 
-            SettingsTabView(settings: $manager.settings)
+            SettingsTabView(manager: manager, settings: $manager.settings)
                 .tabItem {
                     Label("Settings", systemImage: "gear")
                 }

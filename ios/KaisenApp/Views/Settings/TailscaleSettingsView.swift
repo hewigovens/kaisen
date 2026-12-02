@@ -19,6 +19,8 @@ struct TailscaleSettingsView: View {
                             SecureField("tskey-auth-...", text: $config.authKey)
                         }
                     }
+                    .lineLimit(1)
+                    .submitLabel(.done)
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

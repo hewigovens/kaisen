@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsTabView: View {
+    let manager: TunnelManager
     @Binding var settings: KaisenProfileSettings
 
     var body: some View {
@@ -68,6 +69,19 @@ struct SettingsTabView: View {
                             color: .green,
                             title: "Bypass Domains",
                             value: "\(settings.bypassDomains.count)"
+                        )
+                    }
+                }
+
+                Section("Diagnostics") {
+                    NavigationLink {
+                        DebugLogsView(manager: manager)
+                    } label: {
+                        SettingsRowLabel(
+                            icon: "terminal",
+                            color: .gray,
+                            title: "Debug Logs",
+                            value: ""
                         )
                     }
                 }

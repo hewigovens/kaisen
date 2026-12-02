@@ -140,9 +140,14 @@ private struct ProxyProfileEditorView: View {
 }
 
 private struct ProxyProfileFieldsForm: View {
+    private enum Field: Hashable {
+        case name, host, port, sni, username, password
+    }
+
     @Binding var profile: StoredProxyProfile
     let allProfiles: [StoredProxyProfile]
     @State private var showPassword = false
+    @FocusState private var focusedField: Field?
 
     private var relayCandidates: [StoredProxyProfile] {
         allProfiles.filter { $0.id != profile.id }
@@ -153,35 +158,55 @@ private struct ProxyProfileFieldsForm: View {
             Section("Server") {
                 LabeledContent("Name") {
                     TextField("Tokyo VPS", text: $profile.name)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .name)
+                        .onSubmit { focusedField = .host }
                 }
                 LabeledContent("Host") {
                     TextField("proxy.example.com", text: $profile.host)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .host)
+                        .onSubmit { focusedField = .port }
                 }
                 LabeledContent("Port") {
                     TextField("443", value: $profile.port, format: .number)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .keyboardType(.numberPad)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .port)
+                        .onSubmit { focusedField = .sni }
                 }
                 LabeledContent("SNI") {
                     TextField("Optional", text: $profile.sni)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .sni)
+                        .onSubmit { focusedField = .username }
                 }
             }
 
             Section("Authentication") {
                 LabeledContent("Username") {
                     TextField("Optional", text: $profile.username)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .username)
+                        .onSubmit { focusedField = .password }
                 }
                 LabeledContent("Password") {
                     HStack(spacing: 8) {
@@ -192,10 +217,15 @@ private struct ProxyProfileFieldsForm: View {
                                 SecureField("Optional", text: $profile.password)
                             }
                         }
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .multilineTextAlignment(.trailing)
                         .textContentType(.password)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .password)
+                        .onSubmit { focusedField = nil }
 
                         Button {
                             showPassword.toggle()
@@ -206,6 +236,7 @@ private struct ProxyProfileFieldsForm: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
                     }
+                    .frame(maxWidth: .infinity)
                 }
             }
 

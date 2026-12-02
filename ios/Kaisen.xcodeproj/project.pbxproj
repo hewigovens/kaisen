@@ -144,7 +144,8 @@
         "F00000000000000000000018",
         "F00000000000000000000019",
         "F00000000000000000000020",
-        "F00000000000000000000021"
+        "F00000000000000000000021",
+        "F00000000000000000000023"
       ],
       "path": "Settings",
       "sourceTree": "<group>"
@@ -328,6 +329,12 @@
       "path": "geoip.bin",
       "sourceTree": "<group>"
     },
+    "F00000000000000000000023": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "DebugLogsView.swift",
+      "sourceTree": "<group>"
+    },
     "P00000000000000000000001": {
       "isa": "PBXFileReference",
       "explicitFileType": "wrapper.application",
@@ -435,6 +442,10 @@
       "isa": "PBXBuildFile",
       "fileRef": "F00000000000000000000022"
     },
+    "B00000000000000000000023": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000023"
+    },
     "A00000000000000000000100": {
       "isa": "PBXNativeTarget",
       "buildConfigurationList": "A00000000000000000000101",
@@ -516,7 +527,8 @@
         "B00000000000000000000016",
         "B00000000000000000000017",
         "B00000000000000000000018",
-        "B00000000000000000000021"
+        "B00000000000000000000021",
+        "B00000000000000000000023"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     },

@@ -94,9 +94,11 @@ private struct AddRoutingRuleSheet: View {
                     }
                     LabeledContent("Value") {
                         TextField(kind.placeholder, text: $value)
+                            .lineLimit(1)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(kind == .geoIp ? .characters : .never)
                             .autocorrectionDisabled()
+                            .submitLabel(.done)
                     }
                 }
 

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 struct PooledH2 {
     generation: u64,
@@ -116,9 +116,24 @@ impl H2ProxyOutbound {
         } else {
             let addrs: Vec<_> =
                 tokio::net::lookup_host((self.config.host.as_str(), self.config.port))
-                    .await?
+                    .await
+                    .map_err(|e| {
+                        warn!(
+                            proxy = %self.config.name,
+                            host = %self.config.host,
+                            port = self.config.port,
+                            error = %e,
+                            "DNS lookup failed for proxy host"
+                        );
+                        e
+                    })?
                     .collect();
             if addrs.is_empty() {
+                warn!(
+                    proxy = %self.config.name,
+                    host = %self.config.host,
+                    "DNS returned no addresses for proxy host"
+                );
                 return Err(io::Error::new(
                     io::ErrorKind::AddrNotAvailable,
                     format!(
@@ -136,7 +151,10 @@ impl H2ProxyOutbound {
                         tcp = Some(stream);
                         break;
                     }
-                    Err(e) => last_err = Some(e),
+                    Err(e) => {
+                        warn!(proxy = %self.config.name, %addr, error = %e, "TCP connect to proxy failed");
+                        last_err = Some(e);
+                    }
                 }
             }
             let tcp = tcp.ok_or_else(|| {
@@ -146,16 +164,42 @@ impl H2ProxyOutbound {
         };
 
         let sni_host = self.config.sni.as_deref().unwrap_or(&self.config.host);
+        info!(
+            proxy = %self.config.name,
+            host = %self.config.host,
+            port = self.config.port,
+            sni = %sni_host,
+            chained = self.dialer.is_some(),
+            "establishing TLS+H2 session"
+        );
         let server_name = ServerName::try_from(sni_host.to_owned()).map_err(|e| {
+            warn!(proxy = %self.config.name, sni = %sni_host, error = %e, "invalid TLS SNI");
             io::Error::new(io::ErrorKind::InvalidInput, format!("invalid SNI: {e}"))
         })?;
 
-        let tls_stream = self.tls_connector.connect(server_name, transport).await?;
+        let tls_stream = self
+            .tls_connector
+            .connect(server_name, transport)
+            .await
+            .map_err(|e| {
+                warn!(
+                    proxy = %self.config.name,
+                    sni = %sni_host,
+                    error = %e,
+                    "TLS handshake failed"
+                );
+                e
+            })?;
         let negotiated = tls_stream.get_ref().1.alpn_protocol();
         if negotiated != Some(b"h2".as_slice()) {
+            let got = negotiated.map(|b| String::from_utf8_lossy(b).into_owned());
+            warn!(
+                proxy = %self.config.name,
+                alpn = ?got,
+                "proxy did not negotiate ALPN h2"
+            );
             return Err(io::Error::other(format!(
-                "proxy did not negotiate ALPN h2 (got {:?})",
-                negotiated.map(|b| String::from_utf8_lossy(b).into_owned())
+                "proxy did not negotiate ALPN h2 (got {got:?})"
             )));
         }
 
@@ -164,10 +208,12 @@ impl H2ProxyOutbound {
             .initial_window_size(H2_INITIAL_STREAM_WINDOW_SIZE)
             .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW_SIZE);
 
-        let (send_request, connection) = builder
-            .handshake(tls_stream)
-            .await
-            .map_err(|e| io::Error::other(format!("h2 handshake failed: {e}")))?;
+        let (send_request, connection) = builder.handshake(tls_stream).await.map_err(|e| {
+            warn!(proxy = %self.config.name, error = %e, "h2 handshake failed");
+            io::Error::other(format!("h2 handshake failed: {e}"))
+        })?;
+
+        info!(proxy = %self.config.name, "H2 proxy session established");
 
         let pool = Arc::clone(&self.pool);
         let proxy_name = self.config.name.clone();
@@ -230,6 +276,12 @@ impl H2ProxyOutbound {
             .map_err(|e| io::Error::other(format!("h2 CONNECT response failed: {e}")))?;
 
         if response.status() != StatusCode::OK {
+            warn!(
+                proxy = %self.config.name,
+                %target,
+                status = %response.status(),
+                "h2 proxy rejected CONNECT"
+            );
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
