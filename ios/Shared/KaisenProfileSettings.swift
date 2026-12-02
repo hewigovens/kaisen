@@ -264,13 +264,15 @@ struct TunnelStatsPayload: Codable, Equatable {
     var activeTcpSessions: UInt64
     var totalTcpSessions: UInt64
     var dnsQueries: UInt64
+    var tailnetLockCommand: String? = nil
 
     static let zero = TunnelStatsPayload(
         bytesTx: 0,
         bytesRx: 0,
         activeTcpSessions: 0,
         totalTcpSessions: 0,
-        dnsQueries: 0
+        dnsQueries: 0,
+        tailnetLockCommand: nil
     )
 }
 

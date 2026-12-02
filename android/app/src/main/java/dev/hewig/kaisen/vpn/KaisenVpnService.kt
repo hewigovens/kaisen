@@ -27,6 +27,7 @@ import uniffi.kaisen_ffi.TunnelStats
 data class TunnelState(
     val active: Settings? = null,
     val stats: TunnelStats? = null,
+    val tailnetLockCommand: String? = null,
     val error: String? = null,
 )
 
@@ -50,8 +51,10 @@ class KaisenVpnService : VpnService() {
     }
     private val poll = object : Runnable {
         override fun run() {
-            val stats = engine?.stats() ?: return
-            status.value = status.value.copy(stats = stats)
+            val current = engine ?: return
+            val stats = current.stats()
+            val lockCmd = current.tailnetLockCommand()
+            status.value = status.value.copy(stats = stats, tailnetLockCommand = lockCmd)
             handler.postDelayed(this, 1000)
         }
     }

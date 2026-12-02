@@ -9,9 +9,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.vpn.TunnelState
@@ -27,6 +30,7 @@ fun TunnelTab(
     val connected = state.active != null
     val routes = state.active ?: settings
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     Section("Connection") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -49,6 +53,22 @@ fun TunnelTab(
             )
         }
         (message ?: state.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+
+    state.tailnetLockCommand?.let { lockCmd ->
+        Section("Tailnet Lock") {
+            Text(
+                "This device needs to be signed on a trusted Tailscale node:",
+                color = MaterialTheme.colorScheme.error,
+            )
+            Text(
+                lockCmd,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            )
+            TextButton(onClick = { clipboard.setText(AnnotatedString(lockCmd)) }) {
+                Text("Copy sign command")
+            }
+        }
     }
 
     Section("Live tunnel stats") {

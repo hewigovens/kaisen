@@ -82,7 +82,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 bytesRx: s.bytesRx,
                 activeTcpSessions: s.activeTcpSessions,
                 totalTcpSessions: s.totalTcpSessions,
-                dnsQueries: s.dnsQueries
+                dnsQueries: s.dnsQueries,
+                tailnetLockCommand: engine.tailnetLockCommand()
             )
             completionHandler(try? JSONEncoder().encode(payload))
         case "traffic":

@@ -1,47 +1,12 @@
+use crate::dotenv::parse_target;
 use kaisen_proxy_h2::{H2ProxyConfig, H2ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
 use std::env;
-use std::fs;
-use std::net::SocketAddr;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn load_dotenv() {
-    let Ok(content) = fs::read_to_string(".env") else {
-        return;
-    };
-    for raw_line in content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            let key = k.trim();
-            let val = v.trim().trim_matches('"').trim_matches('\'');
-            if !key.is_empty() && !val.is_empty() && env::var_os(key).is_none() {
-                // SAFETY: called once at startup before spawning worker threads.
-                unsafe { env::set_var(key, val) };
-            }
-        }
-    }
-}
-
-fn parse_target(s: &str) -> Result<TargetAddr, String> {
-    if let Ok(addr) = s.parse::<SocketAddr>() {
-        return Ok(TargetAddr::Ip(addr));
-    }
-    let (host, port_str) = s
-        .rsplit_once(':')
-        .ok_or_else(|| format!("invalid target '{s}', expected host:port"))?;
-    let port: u16 = port_str
-        .parse()
-        .map_err(|e| format!("invalid port in '{s}': {e}"))?;
-    Ok(TargetAddr::Domain(host.to_string(), port))
-}
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    load_dotenv();
+pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    kaisen_proxy_h2::ensure_crypto_provider();
 
     let host = env::var("KAISEN_PROXY_HOST")
         .map_err(|_| "KAISEN_PROXY_HOST is required (set in .env or shell)")?;
@@ -53,8 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let user = env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty());
     let pass = env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty());
 
-    let target_str = env::args()
-        .nth(1)
+    let target_str = target_arg
         .or_else(|| env::var("KAISEN_TARGET").ok().filter(|s| !s.is_empty()))
         .unwrap_or_else(|| "ifconfig.me:80".to_string());
     let target = parse_target(&target_str)?;
@@ -78,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             TargetAddr::Ip(addr) => addr.ip().to_string(),
         };
         let req = format!(
-            "GET / HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: kaisen-probe/0.1\r\nConnection: close\r\n\r\n"
+            "GET / HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: kaisen-cli/0.1\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(req.as_bytes()).await?;
         stream.shutdown().await?;
@@ -88,7 +52,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let text = String::from_utf8_lossy(&resp);
         println!("--- Response ({} bytes) ---\n{}", resp.len(), text.trim());
     } else {
-        // For non-HTTP targets (e.g. SSH :22 or Tailnet services), read initial server banner if any.
         let mut buf = [0u8; 512];
         match tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut buf)).await {
             Ok(Ok(n)) if n > 0 => {

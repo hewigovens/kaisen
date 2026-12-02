@@ -38,6 +38,8 @@ pub struct KaisenEngine {
     router: Arc<Router>,
     dns: Arc<DnsDispatcher>,
     stats: Arc<CoreTunnelStats>,
+    #[cfg(feature = "native-tailscale")]
+    tailscale: Option<Arc<kaisen_tailscale_outbound::TailscaleOutbound>>,
     running: Mutex<Option<RunningTunnel>>,
 }
 
@@ -128,6 +130,11 @@ impl KaisenEngine {
                 Arc::clone(&direct_outbound)
             };
 
+        #[cfg(feature = "native-tailscale")]
+        let mut tailscale_handle: Option<
+            Arc<kaisen_tailscale_outbound::TailscaleOutbound>,
+        > = None;
+
         let tailnet_outbound: Arc<dyn Outbound> = {
             #[cfg(feature = "native-tailscale")]
             {
@@ -151,9 +158,11 @@ impl KaisenEngine {
                     {
                         ts_cfg.hostname = Some(host.to_string());
                     }
-                    Arc::new(kaisen_tailscale_outbound::TailscaleOutbound::from_config(
+                    let ts = Arc::new(kaisen_tailscale_outbound::TailscaleOutbound::from_config(
                         ts_cfg,
-                    ))
+                    ));
+                    tailscale_handle = Some(Arc::clone(&ts));
+                    ts
                 } else if let Some(profile) = &config.tailnet_proxy {
                     named_proxies
                         .get(&profile.name)
@@ -217,6 +226,8 @@ impl KaisenEngine {
             router,
             dns,
             stats: Arc::new(CoreTunnelStats::default()),
+            #[cfg(feature = "native-tailscale")]
+            tailscale: tailscale_handle,
             running: Mutex::new(None),
         }))
     }
@@ -318,6 +329,19 @@ impl KaisenEngine {
             active_connections,
             recent_connections,
             recent_dns,
+        }
+    }
+
+    pub fn tailnet_lock_command(&self) -> Option<String> {
+        #[cfg(feature = "native-tailscale")]
+        {
+            self.tailscale
+                .as_ref()
+                .and_then(|ts| ts.tailnet_lock_command())
+        }
+        #[cfg(not(feature = "native-tailscale"))]
+        {
+            None
         }
     }
 

@@ -6,6 +6,7 @@ members = [
     "crates/local-dev",
     "crates/tailscale-outbound",
     "crates/ffi-bridge",
+    "crates/kaisen-cli",
 ]
 
 [workspace.package]

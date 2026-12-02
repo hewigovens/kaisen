@@ -1,13 +1,18 @@
 import NetworkExtension
 import SwiftUI
+import UIKit
 
 struct TunnelDashboardView: View {
     let manager: TunnelManager
+    @State private var copiedLockCommand = false
 
     var body: some View {
         NavigationStack {
             Form {
                 statusSection
+                if let lockCmd = manager.stats.tailnetLockCommand, manager.status == .connected {
+                    tailnetLockSection(command: lockCmd)
+                }
                 if manager.status == .connected {
                     statsSection
                 }
@@ -22,6 +27,28 @@ struct TunnelDashboardView: View {
             }
             .navigationTitle("Kaisen 回線")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func tailnetLockSection(command: String) -> some View {
+        Section("Tailnet Lock") {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("This device needs to be signed on a trusted node.", systemImage: "lock.trianglebadge.exclamationmark")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                Text(command)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            Button {
+                UIPasteboard.general.string = command
+                copiedLockCommand = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    copiedLockCommand = false
+                }
+            } label: {
+                Label(copiedLockCommand ? "Copied" : "Copy Sign Command", systemImage: copiedLockCommand ? "checkmark" : "doc.on.doc")
+            }
         }
     }
 

@@ -1,0 +1,19 @@
+[package]
+name = "kaisen-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kaisen"
+path = "src/main.rs"
+
+[dependencies]
+kaisen-ffi = { path = "../ffi-bridge", features = ["native-tailscale"] }
+kaisen-proxy-h2.workspace = true
+kaisen-tailscale-outbound = { workspace = true, features = ["native-tailscale"] }
+kaisen-vpn-core.workspace = true
+libc.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

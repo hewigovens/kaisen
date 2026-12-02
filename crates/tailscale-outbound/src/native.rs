@@ -11,6 +11,7 @@ use tracing::{debug, info, warn};
 pub struct TailscaleOutbound {
     config: TailscaleConfig,
     device: Mutex<Option<Arc<Device>>>,
+    lock_sign_command: std::sync::Mutex<Option<String>>,
 }
 
 impl TailscaleOutbound {
@@ -28,6 +29,51 @@ impl TailscaleOutbound {
         Self {
             config,
             device: Mutex::new(None),
+            lock_sign_command: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Returns `Some("tailscale lock sign nodekey:...")` when Tailnet Lock is detected
+    /// on the tailnet and this device has not yet been signed.
+    pub fn tailnet_lock_command(&self) -> Option<String> {
+        self.lock_sign_command.lock().ok().and_then(|g| g.clone())
+    }
+
+    async fn refresh_lock_status(&self, dev: &Device, peer_ip: Option<IpAddr>) {
+        let Ok(Ok(self_node)) =
+            tokio::time::timeout(std::time::Duration::from_secs(3), dev.self_node()).await
+        else {
+            return;
+        };
+
+        if self_node.tailnet_lock_key_signature.is_some() {
+            if let Ok(mut g) = self.lock_sign_command.lock() {
+                *g = None;
+            }
+            return;
+        }
+
+        // Confirm Tailnet Lock is actually enabled on this tailnet by checking whether
+        // the target peer (or any peer with a default route) carries a key signature.
+        let mut peer_signed = false;
+        if let Some(ip) = peer_ip {
+            if let Ok(Ok(Some(peer))) = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                dev.peer_by_tailnet_ip(ip),
+            )
+            .await
+            {
+                peer_signed = peer.tailnet_lock_key_signature.is_some();
+            }
+        }
+        if peer_signed {
+            let cmd = format!("tailscale lock sign {}", self_node.node_key);
+            if let Ok(mut g) = self.lock_sign_command.lock() {
+                if g.as_deref() != Some(cmd.as_str()) {
+                    warn!("Tailnet Lock is enabled and this device is unsigned; run: {cmd}");
+                    *g = Some(cmd);
+                }
+            }
         }
     }
 
@@ -139,6 +185,7 @@ impl Outbound for TailscaleOutbound {
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
         let dev = self.device().await?;
         let remote = self.resolve_target(&dev, &target).await?;
+        self.refresh_lock_status(&dev, Some(remote.ip())).await;
         debug!(%target, %remote, "dialing TCP over tailscale-rs");
         let stream =
             tokio::time::timeout(std::time::Duration::from_secs(15), dev.tcp_connect(remote))

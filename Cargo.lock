@@ -1550,6 +1550,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaisen-cli"
+version = "0.1.0"
+dependencies = [
+ "kaisen-ffi",
+ "kaisen-proxy-h2",
+ "kaisen-tailscale-outbound",
+ "kaisen-vpn-core",
+ "libc",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "kaisen-ffi"
 version = "0.1.0"
 dependencies = [
@@ -1604,7 +1618,6 @@ dependencies = [
  "tailscale",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
