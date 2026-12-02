@@ -182,19 +182,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         let nameByID = Dictionary(uniqueKeysWithValues: validProfiles.map { ($0.id, $0.displayName) })
-
-        let ffiProfiles: [ProxyProfile] = validProfiles.map { profile in
-            let dialerName = profile.dialerProxyID.flatMap { nameByID[$0] }
-            return ProxyProfile(
-                name: profile.displayName,
-                host: profile.host,
-                port: profile.port,
-                sni: profile.sni.isEmpty ? nil : profile.sni,
-                username: profile.username.isEmpty ? nil : profile.username,
-                password: profile.password.isEmpty ? nil : profile.password,
-                dialerProxy: dialerName
-            )
-        }
+        let ffiProfiles = validProfiles.map { $0.toFfiProfile(nameByID: nameByID) }
 
         let defaultProxyName = settings.activeProxyProfile?.displayName
 

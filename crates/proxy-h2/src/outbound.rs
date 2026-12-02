@@ -34,6 +34,8 @@ pub struct H2ProxyOutbound {
     generation: Arc<AtomicU64>,
 }
 
+const H2_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl H2ProxyOutbound {
     pub fn new(
         config: H2ProxyConfig,
@@ -83,7 +85,26 @@ impl H2ProxyOutbound {
             }
         }
 
-        let sender = self.establish_h2_connection(current_gen).await?;
+        let sender = tokio::time::timeout(
+            H2_CONNECT_TIMEOUT,
+            self.establish_h2_connection(current_gen),
+        )
+        .await
+        .map_err(|_| {
+            warn!(
+                proxy = %self.config.name,
+                timeout_secs = H2_CONNECT_TIMEOUT.as_secs(),
+                "timed out establishing TLS+H2 session"
+            );
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "H2 proxy '{}' connect timed out after {}s",
+                    self.config.name,
+                    H2_CONNECT_TIMEOUT.as_secs()
+                ),
+            )
+        })??;
         *guard = Some(PooledH2 {
             generation: current_gen,
             sender: sender.clone(),

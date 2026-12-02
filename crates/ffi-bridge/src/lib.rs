@@ -1,8 +1,10 @@
+mod builder;
 mod engine;
 mod log_buffer;
 mod types;
 
-pub use engine::{validate_proxy_profile, KaisenEngine};
+pub use builder::validate_proxy_profile;
+pub use engine::KaisenEngine;
 pub use types::{
     ConnectionEvent, DnsQueryEvent, KaisenConfig, KaisenError, PortForward, ProxyProfile,
     ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind, SocketProtector,
