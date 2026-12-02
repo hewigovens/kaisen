@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application") version "9.0.1"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.10"
     id("org.jetbrains.kotlin.plugin.serialization") version "2.2.10"
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -14,6 +23,28 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+    }
+    signingConfigs {
+        val storePath = keystoreProps.getProperty("storeFile") ?: System.getenv("KAISEN_KEYSTORE_PATH")
+        if (!storePath.isNullOrBlank() && file(storePath).exists()) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = keystoreProps.getProperty("storePassword") ?: System.getenv("KAISEN_KEYSTORE_PASS")
+                keyAlias = keystoreProps.getProperty("keyAlias") ?: System.getenv("KAISEN_KEY_ALIAS") ?: "kaisen"
+                keyPassword = keystoreProps.getProperty("keyPassword") ?: System.getenv("KAISEN_KEY_PASS")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     sourceSets["main"].assets.srcDir("../../assets")
