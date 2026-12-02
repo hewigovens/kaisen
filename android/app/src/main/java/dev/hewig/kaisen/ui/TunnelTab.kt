@@ -94,8 +94,11 @@ fun TunnelTab(
         DetailRow("Localhost", routes.cidr)
         DetailRow(
             "Tailscale",
-            if (routes.tailscale && routes.authKey.isNotBlank()) "Enabled"
-            else routes.proxy?.displayName ?: "Direct",
+            when {
+                !routes.tailscale -> "Off"
+                routes.authKey.isBlank() -> "Needs Key"
+                else -> "Enabled"
+            },
         )
         DetailRow("HTTP/2 Proxy", routes.proxy?.displayName ?: "Off")
     }
