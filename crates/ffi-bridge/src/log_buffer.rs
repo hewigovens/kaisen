@@ -43,7 +43,15 @@ impl Subscriber for RingBufferSubscriber {
         if level <= Level::INFO {
             return true;
         }
-        level <= Level::DEBUG && metadata.target().starts_with("kaisen_")
+        let target = metadata.target();
+        level <= Level::DEBUG
+            && (target.starts_with("kaisen_")
+                || target.starts_with("ts_runtime::multiderp")
+                || target.starts_with("ts_runtime::disco")
+                || target.starts_with("ts_runtime::direct")
+                || target.starts_with("ts_runtime::control_runner")
+                || target.starts_with("ts_derp")
+                || target.starts_with("ts_tunnel"))
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {

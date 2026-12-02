@@ -17,21 +17,20 @@ struct DebugLogsView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(logs.enumerated()), id: \.offset) { idx, line in
-                                Text(line)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(color(for: line))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(idx)
-                            }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(attributedLogs)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("bottom")
                         }
                         .padding(12)
                     }
                     .onChange(of: logs.count) { _, count in
                         if count > 0 {
-                            proxy.scrollTo(count - 1, anchor: .bottom)
+                            proxy.scrollTo("bottom", anchor: .bottom)
                         }
                     }
                 }
@@ -79,13 +78,21 @@ struct DebugLogsView: View {
         }
     }
 
-    private func reload() async {
-        logs = await manager.fetchLogs()
+    private var attributedLogs: AttributedString {
+        var combined = AttributedString()
+        for (idx, line) in logs.enumerated() {
+            var part = AttributedString(idx == 0 ? line : "\n\(line)")
+            if line.contains("[ERR]") {
+                part.foregroundColor = .red
+            } else if line.contains("[WRN]") {
+                part.foregroundColor = .orange
+            }
+            combined.append(part)
+        }
+        return combined
     }
 
-    private func color(for line: String) -> Color {
-        if line.contains("[ERR]") { return .red }
-        if line.contains("[WRN]") { return .orange }
-        return .primary
+    private func reload() async {
+        logs = await manager.fetchLogs()
     }
 }

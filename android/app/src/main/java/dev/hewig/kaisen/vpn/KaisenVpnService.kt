@@ -6,14 +6,17 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.Network
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import dev.hewig.kaisen.MainActivity
 import dev.hewig.kaisen.R
 import dev.hewig.kaisen.data.Settings
+import java.net.InetAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.kaisen_ffi.KaisenEngine
@@ -68,7 +71,7 @@ class KaisenVpnService : VpnService() {
             })
             engine = tunnel
             activeEngine = tunnel
-            val descriptor = Builder().setSession("Kaisen")
+            val builder = Builder().setSession("Kaisen")
                 .addAddress("198.18.0.1", 15)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("10.7.0.0", 24)
@@ -76,7 +79,21 @@ class KaisenVpnService : VpnService() {
                 .addDnsServer("198.18.0.2")
                 .setMtu(1500)
                 .addDisallowedApplication(packageName)
-                .establish() ?: error("VPN permission was revoked.")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                builder.setMetered(false)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Exclude LAN and multicast (LocalSend / mDNS / AirPlay) so local discovery works.
+                listOf(
+                    "192.168.0.0" to 16,
+                    "172.16.0.0" to 12,
+                    "224.0.0.0" to 4,
+                    "255.255.255.255" to 32,
+                ).forEach { (addr, prefix) ->
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(addr), prefix))
+                }
+            }
+            val descriptor = builder.establish() ?: error("VPN permission was revoked.")
             val fd = descriptor.detachFd()
             // Rust duplicates fd during start. Close the Android copy on either outcome.
             ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }

@@ -8,6 +8,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.ui.SettingsTab
+import dev.hewig.kaisen.ui.TrafficDetailsScreen
 import dev.hewig.kaisen.ui.TunnelTab
 import dev.hewig.kaisen.vpn.KaisenVpnService
 
@@ -50,6 +52,7 @@ class MainActivity : ComponentActivity() {
             val state by KaisenVpnService.state.collectAsState()
             var settings by remember { mutableStateOf(Settings.load(this)) }
             var tab by rememberSaveable { mutableIntStateOf(0) }
+            var trafficDetailsTab by rememberSaveable { mutableStateOf<Int?>(null) }
             val dark = isSystemInDarkTheme()
             val colorScheme = when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(this)
@@ -58,33 +61,44 @@ class MainActivity : ComponentActivity() {
                 else -> lightColorScheme()
             }
             MaterialTheme(colorScheme = colorScheme) {
-                Scaffold { padding ->
-                    Column(Modifier.fillMaxSize().padding(padding)) {
-                        Text("回線  Kaisen", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineMedium)
-                        PrimaryTabRow(selectedTabIndex = tab) {
-                            listOf("Tunnel", "Settings").forEachIndexed { index, label ->
-                                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+                val activeTrafficTab = trafficDetailsTab
+                if (activeTrafficTab != null) {
+                    BackHandler { trafficDetailsTab = null }
+                    TrafficDetailsScreen(initialTab = activeTrafficTab, onBack = { trafficDetailsTab = null })
+                } else {
+                    Scaffold { padding ->
+                        Column(Modifier.fillMaxSize().padding(padding)) {
+                            Text("回線  Kaisen", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineMedium)
+                            PrimaryTabRow(selectedTabIndex = tab) {
+                                listOf("Tunnel", "Settings").forEachIndexed { index, label ->
+                                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+                                }
                             }
-                        }
-                        key(tab) {
-                            Column(
-                                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                if (tab == 0) {
-                                    TunnelTab(state, settings, permissionMessage) { enabled ->
-                                        permissionMessage = null
-                                        if (enabled) {
-                                            val request = VpnService.prepare(this@MainActivity)
-                                            if (request == null) startTunnel() else consent.launch(request)
-                                        } else {
-                                            startService(serviceIntent.setAction(KaisenVpnService.STOP))
+                            key(tab) {
+                                Column(
+                                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    if (tab == 0) {
+                                        TunnelTab(
+                                            state = state,
+                                            settings = settings,
+                                            message = permissionMessage,
+                                            onOpenTraffic = { trafficDetailsTab = it },
+                                        ) { enabled ->
+                                            permissionMessage = null
+                                            if (enabled) {
+                                                val request = VpnService.prepare(this@MainActivity)
+                                                if (request == null) startTunnel() else consent.launch(request)
+                                            } else {
+                                                startService(serviceIntent.setAction(KaisenVpnService.STOP))
+                                            }
                                         }
-                                    }
-                                } else {
-                                    SettingsTab(settings, state.active != null) {
-                                        it.save(this@MainActivity)
-                                        settings = it
+                                    } else {
+                                        SettingsTab(settings, state.active != null) {
+                                            it.save(this@MainActivity)
+                                            settings = it
+                                        }
                                     }
                                 }
                             }

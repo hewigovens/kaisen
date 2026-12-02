@@ -129,9 +129,18 @@ impl Outbound for TailscaleOutbound {
         let dev = self.device().await?;
         let remote = self.resolve_target(&dev, &target).await?;
         debug!(%target, %remote, "dialing TCP over tailscale-rs");
-        let stream = dev.tcp_connect(remote).await.map_err(|e| {
-            io::Error::other(format!("tailscale tcp_connect({remote}) failed: {e}"))
-        })?;
+        let stream =
+            tokio::time::timeout(std::time::Duration::from_secs(15), dev.tcp_connect(remote))
+                .await
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("tailscale tcp_connect({remote}) timed out after 15s"),
+                    )
+                })?
+                .map_err(|e| {
+                    io::Error::other(format!("tailscale tcp_connect({remote}) failed: {e}"))
+                })?;
         Ok(Box::new(stream))
     }
 
