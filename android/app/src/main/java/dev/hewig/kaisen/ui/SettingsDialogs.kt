@@ -3,12 +3,18 @@ package dev.hewig.kaisen.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -68,14 +74,42 @@ internal fun Editor(
 }
 
 @Composable
-internal fun Field(label: String, value: String, change: (String) -> Unit, secret: Boolean = false) {
+internal fun Field(
+    label: String,
+    value: String,
+    change: (String) -> Unit,
+    secret: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    keyboardType: KeyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+) {
+    val focusManager = LocalFocusManager.current
+    var visible by remember { mutableStateOf(false) }
+
     OutlinedTextField(
-        value,
-        change,
-        Modifier.fillMaxWidth(),
+        value = value,
+        onValueChange = change,
+        modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            autoCorrectEnabled = false,
+        ),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+            onDone = { focusManager.clearFocus() },
+        ),
+        trailingIcon = if (secret) {
+            {
+                TextButton(onClick = { visible = !visible }) {
+                    Text(if (visible) "Hide" else "Show")
+                }
+            }
+        } else {
+            null
+        },
     )
 }
 
@@ -105,12 +139,12 @@ internal fun ProxyEditor(
             )
         },
     ) {
-        Field("Name", draft.name, { draft = draft.copy(name = it) })
-        Field("Host", draft.host, { draft = draft.copy(host = it) })
-        Field("Port", port, { port = it })
-        Field("TLS server name (optional)", draft.sni, { draft = draft.copy(sni = it) })
-        Field("Username", draft.username, { draft = draft.copy(username = it) })
-        Field("Password", draft.password, { draft = draft.copy(password = it) }, secret = true)
+        Field("Name", draft.name, { draft = draft.copy(name = it) }, imeAction = ImeAction.Next)
+        Field("Host", draft.host, { draft = draft.copy(host = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
+        Field("Port", port, { port = it }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Number)
+        Field("TLS server name (optional)", draft.sni, { draft = draft.copy(sni = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
+        Field("Username", draft.username, { draft = draft.copy(username = it) }, imeAction = ImeAction.Next)
+        Field("Password", draft.password, { draft = draft.copy(password = it) }, secret = true, imeAction = ImeAction.Done)
         if (relayCandidates.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text("Relay proxy (chaining)", style = MaterialTheme.typography.labelLarge)

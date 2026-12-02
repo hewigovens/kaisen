@@ -46,6 +46,7 @@ impl KaisenEngine {
         protector: Option<Box<dyn SocketProtector>>,
     ) -> Result<Arc<Self>, KaisenError> {
         log_buffer::init_logging();
+        kaisen_proxy_h2::ensure_crypto_provider();
         info!(
             profiles = config.proxy_profiles.len(),
             default_proxy = config.default_proxy_name.as_deref().unwrap_or("none"),

@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Forward
 import dev.hewig.kaisen.data.Settings
@@ -180,8 +182,8 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                 update(settings.copy(forwards = settings.forwards + Forward(requireNotNull(source), requireNotNull(target))))
                 dismiss()
             }) {
-                Field("Virtual port", virtual, { virtual = it })
-                Field("Local port", local, { local = it })
+                Field("Virtual port", virtual, { virtual = it }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Number)
+                Field("Local port", local, { local = it }, imeAction = ImeAction.Done, keyboardType = KeyboardType.Number)
                 if (duplicate) Text("This virtual port already has a forward.")
             }
         }

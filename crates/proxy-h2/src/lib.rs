@@ -4,4 +4,10 @@ mod stream;
 
 pub use config::{H2ProxyConfig, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE};
 pub use outbound::H2ProxyOutbound;
+
+/// Install `ring` as the process-level `rustls` `CryptoProvider` (idempotent).
+/// Required when both `ring` and `aws-lc-rs` features are enabled in the workspace.
+pub fn ensure_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
 pub use stream::H2TunnelStream;

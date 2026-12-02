@@ -312,6 +312,8 @@ impl Outbound for H2ProxyOutbound {
         let (gen, sender) = self.get_or_connect().await?;
         match self.try_dial_once(sender, &target).await {
             Ok(stream) => Ok(Box::new(stream)),
+            // Proxy explicitly rejected CONNECT with an HTTP 4xx/5xx status; the H2 session itself is healthy.
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => Err(err),
             Err(first_err) => {
                 debug!(
                     proxy = %self.config.name,
