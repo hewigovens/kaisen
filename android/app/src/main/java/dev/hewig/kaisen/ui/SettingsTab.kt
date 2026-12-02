@@ -136,13 +136,22 @@ fun SettingsTab(
 
     Section("About") {
         val context = LocalContext.current
-        val versionName = remember(context) {
-            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-                .getOrNull() ?: "0.1.0"
+        val versionLabel = remember(context) {
+            runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                val name = info.versionName ?: "0.1.0"
+                val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    info.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.versionCode.toLong()
+                }
+                "$name ($code)"
+            }.getOrDefault("0.1.0")
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Version")
-            Text(versionName, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(versionLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Virtual DNS")
