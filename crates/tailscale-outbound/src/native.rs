@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use tailscale::{Config as TsConfig, Device};
 use tokio::sync::Mutex;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 pub struct TailscaleOutbound {
     config: TailscaleConfig,
@@ -60,6 +60,17 @@ impl TailscaleOutbound {
                     tokio::time::timeout(std::time::Duration::from_secs(10), dev.ipv4_addr()).await
                 {
                     info!(tailnet_ip = %ip, "tailscale-rs connected to tailnet");
+                }
+                if let Ok(Ok(self_node)) =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), dev.self_node()).await
+                {
+                    if self_node.tailnet_lock_key_signature.is_none() {
+                        warn!(
+                            node_key = %self_node.node_key,
+                            "if Tailnet Lock is enabled, sign this device: tailscale lock sign {}",
+                            self_node.node_key
+                        );
+                    }
                 }
             }
             Ok(Ok(tailscale::AuthState::NotAuthorized(url))) => {

@@ -1,6 +1,7 @@
 package dev.hewig.kaisen.data
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -126,6 +127,7 @@ data class Settings(
             geoipDbPath = geoipPath,
             bypassDomains = bypass,
             tailscaleAuthKey = authKey.takeIf { tailscale && it.isNotBlank() },
+            tailscaleHostname = deviceTailscaleHostname(),
             stateDir = context.filesDir.absolutePath,
         )
     }
@@ -141,6 +143,15 @@ data class Settings(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
         private fun prefs(context: Context) = context.getSharedPreferences("kaisen", Context.MODE_PRIVATE)
+
+        private fun deviceTailscaleHostname(): String {
+            val slug = Build.MODEL
+                .lowercase()
+                .replace(Regex("[^a-z0-9]+"), "-")
+                .trim('-')
+                .take(20)
+            return if (slug.isEmpty()) "kaisen-android" else "kaisen-$slug"
+        }
 
         private fun ensureGeoipFile(context: Context): String? {
             val dst = File(context.filesDir, "geoip.bin")

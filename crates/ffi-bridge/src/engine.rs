@@ -139,10 +139,18 @@ impl KaisenEngine {
                         .filter(|s| !s.is_empty())
                         .map(std::path::PathBuf::from)
                         .unwrap_or_else(|| std::env::temp_dir().join("kaisen-tailscale"));
-                    let ts_cfg = kaisen_tailscale_outbound::TailscaleConfig::new(
+                    let mut ts_cfg = kaisen_tailscale_outbound::TailscaleConfig::new(
                         state_dir,
                         Some(auth_key.clone()),
                     );
+                    if let Some(host) = config
+                        .tailscale_hostname
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        ts_cfg.hostname = Some(host.to_string());
+                    }
                     Arc::new(kaisen_tailscale_outbound::TailscaleOutbound::from_config(
                         ts_cfg,
                     ))
@@ -633,6 +641,7 @@ mod tests {
             geoip_db_path: None,
             bypass_domains: vec!["local".to_string()],
             tailscale_auth_key: None,
+            tailscale_hostname: None,
             state_dir: None,
         }
     }

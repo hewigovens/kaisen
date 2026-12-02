@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Network
 import NetworkExtension
+import UIKit
 import os.log
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
@@ -253,8 +254,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             geoipDbPath: geoipPath,
             bypassDomains: settings.bypassDomains,
             tailscaleAuthKey: authKey,
+            tailscaleHostname: Self.deviceTailscaleHostname(),
             stateDir: stateDir
         )
+    }
+
+    private static func deviceTailscaleHostname() -> String {
+        let raw = UIDevice.current.model.lowercased()
+        let slug = raw
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        let suffix = slug.isEmpty ? "ios" : String(slug.prefix(20))
+        return "kaisen-\(suffix)"
     }
 
     private func startPathMonitor() {

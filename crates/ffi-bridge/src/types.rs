@@ -79,6 +79,8 @@ pub struct KaisenConfig {
     pub bypass_domains: Vec<String>,
     /// Optional Tailscale Auth Key (`tskey-auth-...`) for `native-tailscale`.
     pub tailscale_auth_key: Option<String>,
+    /// Optional Tailscale hostname (e.g. "kaisen-iphone", "kaisen-seeker").
+    pub tailscale_hostname: Option<String>,
     /// Platform-specific writable state directory for `native-tailscale`.
     pub state_dir: Option<String>,
 }

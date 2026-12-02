@@ -143,6 +143,12 @@ impl Router {
 
     /// Evaluate `(dst_ip, resolved_domain, dst_port)` against ordered rules per DESIGN.md §4.2.
     pub fn decide(&self, dst_ip: IpAddr, domain: Option<&str>, dst_port: u16) -> RouteKind {
+        // 0. Reject TCP connections to the virtual DNS IP (e.g. Android Private DNS DoT on :853)
+        // so the OS immediately falls back to plain UDP/53 Fake-IP DNS.
+        if dst_ip == IpAddr::V4(crate::dns::VIRTUAL_DNS_IP) {
+            return RouteKind::Reject;
+        }
+
         // 1. LocalDevOutbound (checked before 10.0.0.0/8 direct CIDR!)
         if self
             .config

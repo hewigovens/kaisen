@@ -206,6 +206,7 @@ mod macos {
             geoip_db_path: None,
             bypass_domains: vec!["local".to_string()],
             tailscale_auth_key: None,
+            tailscale_hostname: None,
             state_dir: None,
         };
 
