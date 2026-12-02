@@ -5,10 +5,12 @@ struct RoutingRulesView: View {
     @State private var showingAddRule = false
 
     var body: some View {
-        List {
+        Form {
             Section("Regional Bypass") {
                 Toggle("Bypass China (CN)", isOn: $settings.bypassCN)
+                    .toggleStyle(.switch)
                 Toggle("Bypass Japan (JP)", isOn: $settings.bypassJP)
+                    .toggleStyle(.switch)
             }
 
             Section("Custom Rules") {
@@ -46,9 +48,9 @@ struct RoutingRulesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .formStyle(.grouped)
         .navigationTitle("Routing Rules")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
         .sheet(isPresented: $showingAddRule) {
             AddRoutingRuleSheet(profiles: settings.proxyProfiles) { newRule in
                 settings.customRules.append(newRule)
@@ -95,10 +97,11 @@ private struct AddRoutingRuleSheet: View {
                         }
                     }
                     LabeledContent("Value") {
-                        TextField(kind.placeholder, text: $value)
+                        TextField("", text: $value, prompt: Text(kind.placeholder))
+                            .labelsHidden()
                             .lineLimit(1)
                             .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(kind == .geoIp ? .characters : .never)
+                            .kaisenCharactersAutocap(kind == .geoIp)
                             .autocorrectionDisabled()
                             .submitLabel(.done)
                     }
@@ -120,8 +123,9 @@ private struct AddRoutingRuleSheet: View {
                     }
                 }
             }
+            .formStyle(.grouped)
             .navigationTitle("New Rule")
-            .navigationBarTitleDisplayMode(.inline)
+            .kaisenInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

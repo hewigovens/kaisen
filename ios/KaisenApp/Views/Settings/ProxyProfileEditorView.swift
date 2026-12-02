@@ -10,7 +10,7 @@ struct NewProxyProfileSheet: View {
         NavigationStack {
             ProxyProfileFieldsForm(profile: $draft, allProfiles: allProfiles)
                 .navigationTitle("New Proxy Profile")
-                .navigationBarTitleDisplayMode(.inline)
+                .kaisenInlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { dismiss() }
@@ -34,7 +34,7 @@ struct ProxyProfileEditorView: View {
     var body: some View {
         ProxyProfileFieldsForm(profile: $profile, allProfiles: allProfiles)
             .navigationTitle(profile.displayName)
-            .navigationBarTitleDisplayMode(.inline)
+            .kaisenInlineTitle()
     }
 }
 
@@ -58,7 +58,8 @@ struct ProxyProfileFieldsForm: View {
         Form {
             Section("Server") {
                 LabeledContent("Name") {
-                    TextField("Tokyo VPS", text: $profile.name)
+                    TextField("", text: $profile.name, prompt: Text("Tokyo VPS"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .submitLabel(.next)
@@ -66,42 +67,46 @@ struct ProxyProfileFieldsForm: View {
                         .onSubmit { focusedField = .host }
                 }
                 LabeledContent("Host") {
-                    TextField("proxy.example.com", text: $profile.host)
+                    TextField("", text: $profile.host, prompt: Text("proxy.example.com"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
-                        .keyboardType(.URL)
+                        .kaisenURLKeyboard()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .host)
                         .onSubmit { focusedField = .port }
                 }
                 LabeledContent("Port") {
-                    TextField("443", value: $profile.port, format: .number)
+                    TextField("", value: $profile.port, format: .number, prompt: Text("443"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
+                        .kaisenNumberKeyboard()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .port)
                         .onSubmit { focusedField = .sni }
                 }
                 LabeledContent("SNI") {
-                    TextField("Optional", text: $profile.sni)
+                    TextField("", text: $profile.sni, prompt: Text("Optional"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .sni)
                         .onSubmit { focusedField = .dohURL }
                 }
                 LabeledContent("DoH URL") {
-                    TextField("https://.../dns-query", text: $profile.dohURL)
+                    TextField("", text: $profile.dohURL, prompt: Text("https://.../dns-query"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
-                        .keyboardType(.URL)
+                        .kaisenURLKeyboard()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .dohURL)
                         .onSubmit { focusedField = .username }
@@ -110,11 +115,12 @@ struct ProxyProfileFieldsForm: View {
 
             Section("Authentication") {
                 LabeledContent("Username") {
-                    TextField("Optional", text: $profile.username)
+                    TextField("", text: $profile.username, prompt: Text("Optional"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                         .textContentType(.username)
-                        .textInputAutocapitalization(.never)
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .username)
@@ -125,16 +131,18 @@ struct ProxyProfileFieldsForm: View {
                         .layoutPriority(1)
                     Group {
                         if showPassword {
-                            TextField("Optional", text: $profile.password)
+                            TextField("", text: $profile.password, prompt: Text("Optional"))
+                                .labelsHidden()
                         } else {
-                            SecureField("Optional", text: $profile.password)
+                            SecureField("", text: $profile.password, prompt: Text("Optional"))
+                                .labelsHidden()
                         }
                     }
                     .lineLimit(1)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                     .multilineTextAlignment(.trailing)
                     .textContentType(.password)
-                    .textInputAutocapitalization(.never)
+                    .kaisenNoAutocap()
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .focused($focusedField, equals: .password)
@@ -186,6 +194,7 @@ struct ProxyProfileFieldsForm: View {
                 }
             }
         }
+        .formStyle(.grouped)
     }
 
     private func runValidation() {

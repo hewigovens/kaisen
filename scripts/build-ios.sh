@@ -11,14 +11,18 @@ XCFRAMEWORK_PATH="$IOS_DIR/Frameworks/KaisenFFI.xcframework"
 
 mkdir -p "$GENERATED_DIR" "$HEADERS_DIR" "$IOS_DIR/Frameworks"
 
-# Match Kaisen.xcodeproj IPHONEOS_DEPLOYMENT_TARGET to avoid ld version-mismatch warnings.
+# Match Kaisen.xcodeproj deployment targets to avoid ld version-mismatch warnings.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export MACOSX_DEPLOYMENT_TARGET=14.0
 
 echo "==> Building kaisen-ffi for aarch64-apple-ios (release, native-tailscale)..."
 cargo build --release --target aarch64-apple-ios -p kaisen-ffi --lib --features native-tailscale
 
 echo "==> Building kaisen-ffi for aarch64-apple-ios-sim (release, native-tailscale)..."
 cargo build --release --target aarch64-apple-ios-sim -p kaisen-ffi --lib --features native-tailscale
+
+echo "==> Building kaisen-ffi for aarch64-apple-darwin (release, native-tailscale)..."
+cargo build --release --target aarch64-apple-darwin -p kaisen-ffi --lib --features native-tailscale
 
 echo "==> Generating UniFFI Swift bindings..."
 cargo run -p kaisen-ffi --features bindgen-cli --bin uniffi-bindgen -- \
@@ -37,6 +41,8 @@ xcodebuild -create-xcframework \
   -library "$ROOT_DIR/target/aarch64-apple-ios/release/libkaisen_ffi.a" \
   -headers "$HEADERS_DIR" \
   -library "$ROOT_DIR/target/aarch64-apple-ios-sim/release/libkaisen_ffi.a" \
+  -headers "$HEADERS_DIR" \
+  -library "$ROOT_DIR/target/aarch64-apple-darwin/release/libkaisen_ffi.a" \
   -headers "$HEADERS_DIR" \
   -output "$XCFRAMEWORK_PATH"
 

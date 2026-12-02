@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct DebugLogsView: View {
     let manager: TunnelManager
@@ -37,17 +36,19 @@ struct DebugLogsView: View {
             }
         }
         .navigationTitle("Debug Logs")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await reload() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 Button {
-                    UIPasteboard.general.string = logs.joined(separator: "\n")
+                    PlatformPasteboard.copy(logs.joined(separator: "\n"))
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         copied = false
@@ -56,12 +57,16 @@ struct DebugLogsView: View {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
                 .disabled(logs.isEmpty)
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: logs.joined(separator: "\n")) {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .disabled(logs.isEmpty)
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 Button(role: .destructive) {
                     Task {
                         await manager.clearLogs()

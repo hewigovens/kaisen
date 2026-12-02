@@ -15,8 +15,9 @@ struct BypassDomainsView: View {
                 }
 
                 HStack {
-                    TextField("home.arpa", text: $newDomain)
-                        .textInputAutocapitalization(.never)
+                    TextField("", text: $newDomain, prompt: Text("home.arpa"))
+                        .labelsHidden()
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
                     Button("Add") {
                         let cleaned = newDomain.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,7 +30,8 @@ struct BypassDomainsView: View {
                 }
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Bypass Domains")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
     }
 }

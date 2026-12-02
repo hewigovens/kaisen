@@ -1,10 +1,108 @@
+import NetworkExtension
 import SwiftUI
+
+#if os(macOS)
+enum MacSidebarItem: Hashable {
+    case tunnel
+    case proxy
+    case rules
+    case tailscale
+    case localhost
+    case bypassDomains
+    case traffic
+    case logs
+}
+#endif
 
 struct ContentView: View {
     @Bindable var manager: TunnelManager
+    #if os(macOS)
+    @Binding var selection: MacSidebarItem?
+    #else
     @State private var selectedTab: Int = 0
+    #endif
 
     var body: some View {
+        #if os(macOS)
+        NavigationSplitView {
+            List(selection: $selection) {
+                Section("Overview") {
+                    HStack(spacing: 8) {
+                        sidebarIcon("network.badge.shield.half.filled")
+                        Text("Tunnel")
+                        Spacer()
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 8, height: 8)
+                    }
+                    .tag(MacSidebarItem.tunnel)
+                }
+
+                Section("Routing") {
+                    sidebarRow("HTTP/2 Proxy", icon: "globe")
+                        .tag(MacSidebarItem.proxy)
+                    sidebarRow("Routing Rules", icon: "arrow.triangle.branch")
+                        .tag(MacSidebarItem.rules)
+                    sidebarRow("Tailscale", icon: "lock.shield", size: 15.5)
+                        .tag(MacSidebarItem.tailscale)
+                    sidebarRow("Localhost", icon: "laptopcomputer", size: 12.5)
+                        .tag(MacSidebarItem.localhost)
+                    sidebarRow("Bypass Domains", icon: "checklist", size: 13.5)
+                        .tag(MacSidebarItem.bypassDomains)
+                }
+
+                Section("Diagnostics") {
+                    sidebarRow("Traffic Details", icon: "waveform.path.ecg")
+                        .tag(MacSidebarItem.traffic)
+                    sidebarRow("Debug Logs", icon: "doc.text.magnifyingglass")
+                        .tag(MacSidebarItem.logs)
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 260)
+            .toolbar(removing: .sidebarToggle)
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    Text("Kaisen 回線")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Text(appVersion)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+        } detail: {
+            VStack(spacing: 0) {
+                detailView
+            }
+            .frame(minWidth: 500, minHeight: 420)
+            .toolbar {
+                // Keep a non-empty NSToolbar on every tab so macOS uses the same unified
+                // titlebar height and title font size, without drawing a Liquid Glass pill.
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .automatic) {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .accessibilityHidden(true)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .automatic) {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .toggleStyle(.switch)
+        .background(MacWindowPolishView())
+        .onChange(of: manager.settings) { _, _ in
+            manager.saveSettings()
+        }
+        #else
         TabView(selection: $selectedTab) {
             TunnelDashboardView(manager: manager)
                 .tabItem {
@@ -21,5 +119,60 @@ struct ContentView: View {
         .onChange(of: manager.settings) { _, _ in
             manager.saveSettings()
         }
+        #endif
     }
+
+    #if os(macOS)
+    private func sidebarIcon(_ systemName: String, size: CGFloat = 14) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: size, weight: .medium))
+            .frame(width: 20, alignment: .center)
+    }
+
+    private func sidebarRow(_ title: String, icon: String, size: CGFloat = 14) -> some View {
+        HStack(spacing: 8) {
+            sidebarIcon(icon, size: size)
+            Text(title)
+        }
+    }
+
+    @ViewBuilder
+    private var detailView: some View {
+        switch selection ?? .tunnel {
+        case .tunnel:
+            TunnelDashboardView(manager: manager)
+        case .proxy:
+            ProxyProfilesListView(
+                profiles: $manager.settings.proxyProfiles,
+                selectedProfileID: $manager.settings.selectedProxyProfileID
+            )
+        case .rules:
+            RoutingRulesView(settings: $manager.settings)
+        case .tailscale:
+            TailscaleSettingsView(config: $manager.settings.nativeTailscale)
+        case .localhost:
+            LocalhostSettingsView(settings: $manager.settings)
+        case .bypassDomains:
+            BypassDomainsView(domains: $manager.settings.bypassDomains)
+        case .traffic:
+            TrafficDetailsView(manager: manager, initialTab: .active)
+        case .logs:
+            DebugLogsView(manager: manager)
+        }
+    }
+
+    private var statusColor: Color {
+        switch manager.status {
+        case .connected: return .green
+        case .connecting, .reasserting: return .orange
+        default: return .secondary
+        }
+    }
+
+    private var appVersion: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "\(short) (\(build))"
+    }
+    #endif
 }

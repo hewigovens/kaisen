@@ -14,10 +14,11 @@ struct LocalhostSettingsView: View {
         Form {
             Section {
                 LabeledContent("Virtual CIDR") {
-                    TextField("10.7.0.0/24", text: $settings.localDevCidr)
+                    TextField("", text: $settings.localDevCidr, prompt: Text("10.7.0.0/24"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
+                        .kaisenNoAutocap()
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .focused($focusedField, equals: .cidr)
@@ -39,19 +40,21 @@ struct LocalhostSettingsView: View {
 
             Section("Add Port Forward") {
                 LabeledContent("Virtual Port") {
-                    TextField("8080", text: $newVirtualPort)
+                    TextField("", text: $newVirtualPort, prompt: Text("8080"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
+                        .kaisenNumberKeyboard()
                         .submitLabel(.next)
                         .focused($focusedField, equals: .virtualPort)
                         .onSubmit { focusedField = .localPort }
                 }
                 LabeledContent("Local Port") {
-                    TextField("8080", text: $newLocalPort)
+                    TextField("", text: $newLocalPort, prompt: Text("8080"))
+                        .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
+                        .kaisenNumberKeyboard()
                         .submitLabel(.done)
                         .focused($focusedField, equals: .localPort)
                         .onSubmit { focusedField = nil }
@@ -66,7 +69,8 @@ struct LocalhostSettingsView: View {
                 .disabled(UInt16(newVirtualPort) == nil || UInt16(newLocalPort) == nil)
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Localhost")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
     }
 }

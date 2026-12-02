@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 import Network
 import NetworkExtension
+#if os(iOS)
 import UIKit
+#endif
 import os.log
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
@@ -250,12 +252,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private static func deviceTailscaleHostname() -> String {
+        #if os(iOS)
         let raw = UIDevice.current.model.lowercased()
+        let fallback = "ios"
+        #elseif os(macOS)
+        let raw = (Host.current().localizedName ?? "mac").lowercased()
+        let fallback = "mac"
+        #else
+        let raw = "apple"
+        let fallback = "apple"
+        #endif
         let slug = raw
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
             .joined(separator: "-")
-        let suffix = slug.isEmpty ? "ios" : String(slug.prefix(20))
+        let suffix = slug.isEmpty ? fallback : String(slug.prefix(20))
         return "kaisen-\(suffix)"
     }
 

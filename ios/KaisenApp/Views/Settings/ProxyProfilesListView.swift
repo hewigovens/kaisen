@@ -6,7 +6,7 @@ struct ProxyProfilesListView: View {
     @State private var addingProfile: StoredProxyProfile?
 
     var body: some View {
-        List {
+        Form {
             Section {
                 Button {
                     selectedProfileID = nil
@@ -21,7 +21,9 @@ struct ProxyProfilesListView: View {
                                 .fontWeight(.semibold)
                         }
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
 
             Section("Profiles") {
@@ -85,9 +87,9 @@ struct ProxyProfilesListView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .formStyle(.grouped)
         .navigationTitle("HTTP/2 Proxy")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
         .sheet(item: $addingProfile) { draft in
             NewProxyProfileSheet(draft: draft, allProfiles: profiles) { created in
                 profiles.append(created)

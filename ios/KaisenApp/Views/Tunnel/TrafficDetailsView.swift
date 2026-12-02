@@ -19,73 +19,105 @@ struct TrafficDetailsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("View", selection: $selectedTab) {
-                ForEach(TrafficDetailsTab.allCases) { tab in
-                    Text(tabTitle(tab)).tag(tab)
+        Group {
+            #if os(macOS)
+            Form {
+                tabContent
+            }
+            .formStyle(.grouped)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    tabPicker
+                        .frame(maxWidth: 320)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+            #else
+            VStack(spacing: 0) {
+                tabPicker
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
 
-            List {
-                switch selectedTab {
-                case .active:
-                    if details.activeConnections.isEmpty {
-                        Text("No active TCP connections")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(details.activeConnections) { conn in
-                            connectionRow(conn)
-                        }
-                    }
-                case .recent:
-                    if details.recentConnections.isEmpty {
-                        Text("No recent TCP connections")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(details.recentConnections) { conn in
-                            connectionRow(conn)
-                        }
-                    }
-                case .dns:
-                    if details.recentDns.isEmpty {
-                        Text("No recent DNS queries")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(details.recentDns) { query in
-                            HStack {
-                                Text(query.domain)
-                                    .font(.system(.subheadline, design: .monospaced))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                                Text(formatTime(query.timestamp))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                List {
+                    tabContent
+                }
+                .kaisenGroupedListStyle()
+            }
+            .kaisenInlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
                 }
             }
-            .listStyle(.insetGrouped)
+            #endif
         }
         .navigationTitle("Traffic Details")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await reload() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-        }
         .task {
             while !Task.isCancelled {
                 await reload()
                 try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private var tabPicker: some View {
+        Picker("", selection: $selectedTab) {
+            ForEach(TrafficDetailsTab.allCases) { tab in
+                Text(tabTitle(tab)).tag(tab)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch selectedTab {
+        case .active:
+            if details.activeConnections.isEmpty {
+                Text("No active TCP connections")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(details.activeConnections) { conn in
+                    connectionRow(conn)
+                }
+            }
+        case .recent:
+            if details.recentConnections.isEmpty {
+                Text("No recent TCP connections")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(details.recentConnections) { conn in
+                    connectionRow(conn)
+                }
+            }
+        case .dns:
+            if details.recentDns.isEmpty {
+                Text("No recent DNS queries")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(details.recentDns) { query in
+                    HStack {
+                        Text(query.domain)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(formatTime(query.timestamp))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }

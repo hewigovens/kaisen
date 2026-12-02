@@ -8,21 +8,24 @@ struct TailscaleSettingsView: View {
         Form {
             Section {
                 Toggle("Enable Tailscale", isOn: $config.enabled)
+                    .toggleStyle(.switch)
             }
 
             Section {
                 HStack(spacing: 8) {
                     Group {
                         if showAuthKey {
-                            TextField("tskey-auth-...", text: $config.authKey)
+                            TextField("", text: $config.authKey, prompt: Text("tskey-auth-..."))
+                                .labelsHidden()
                         } else {
-                            SecureField("tskey-auth-...", text: $config.authKey)
+                            SecureField("", text: $config.authKey, prompt: Text("tskey-auth-..."))
+                                .labelsHidden()
                         }
                     }
                     .lineLimit(1)
                     .submitLabel(.done)
                     .textContentType(.password)
-                    .textInputAutocapitalization(.never)
+                    .kaisenNoAutocap()
                     .autocorrectionDisabled()
 
                     Button {
@@ -40,7 +43,8 @@ struct TailscaleSettingsView: View {
                 Text("Create an auth key in [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys) (Settings → Keys).")
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Tailscale")
-        .navigationBarTitleDisplayMode(.inline)
+        .kaisenInlineTitle()
     }
 }

@@ -91,7 +91,7 @@ struct SettingsTabView: View {
                     LabeledContent("Virtual DNS", value: KaisenConstants.virtualDNSAddress)
                 }
             }
-            .listStyle(.insetGrouped)
+            .kaisenGroupedListStyle()
             .navigationTitle("Settings")
         }
     }

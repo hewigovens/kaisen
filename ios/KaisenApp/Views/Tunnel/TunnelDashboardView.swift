@@ -1,33 +1,41 @@
 import NetworkExtension
 import SwiftUI
-import UIKit
 
 struct TunnelDashboardView: View {
     let manager: TunnelManager
     @State private var copiedLockCommand = false
 
     var body: some View {
+        #if os(macOS)
+        dashboardForm
+        #else
         NavigationStack {
-            Form {
-                statusSection
-                if let lockCmd = manager.stats.tailnetLockCommand, manager.status == .connected {
-                    tailnetLockSection(command: lockCmd)
-                }
-                if manager.status == .connected {
-                    statsSection
-                }
-                activeRoutesSection
-                if let err = manager.lastError {
-                    Section("Error") {
-                        Text(err)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
+            dashboardForm
+        }
+        #endif
+    }
+
+    private var dashboardForm: some View {
+        Form {
+            statusSection
+            if let lockCmd = manager.stats.tailnetLockCommand, manager.status == .connected {
+                tailnetLockSection(command: lockCmd)
+            }
+            if manager.status == .connected {
+                statsSection
+            }
+            activeRoutesSection
+            if let err = manager.lastError {
+                Section("Error") {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
                 }
             }
-            .navigationTitle("Kaisen 回線")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .formStyle(.grouped)
+        .navigationTitle("Kaisen 回線")
+        .kaisenInlineTitle()
     }
 
     private func tailnetLockSection(command: String) -> some View {
@@ -41,7 +49,7 @@ struct TunnelDashboardView: View {
                     .textSelection(.enabled)
             }
             Button {
-                UIPasteboard.general.string = command
+                PlatformPasteboard.copy(command)
                 copiedLockCommand = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     copiedLockCommand = false
@@ -74,6 +82,7 @@ struct TunnelDashboardView: View {
                         .font(.headline)
                 }
             }
+            .toggleStyle(.switch)
         }
     }
 

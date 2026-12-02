@@ -1,7 +1,11 @@
 import Foundation
 
 enum KaisenConstants {
+    #if os(macOS)
+    static let appGroupID = "V28VJH6B6S.group.dev.hewig.kaisen"
+    #else
     static let appGroupID = "group.dev.hewig.kaisen"
+    #endif
     static let appBundleID = "dev.hewig.kaisen"
     static let tunnelBundleID = "dev.hewig.kaisen.tunnel"
     static let settingsKey = "kaisen.profile.settings.v2"
