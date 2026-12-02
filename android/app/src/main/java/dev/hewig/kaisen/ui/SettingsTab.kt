@@ -1,43 +1,37 @@
 package dev.hewig.kaisen.ui
 
-import android.content.Intent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Forward
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.data.StoredProxy
-import dev.hewig.kaisen.data.StoredRule
 import dev.hewig.kaisen.data.StoredRuleAction
-import dev.hewig.kaisen.data.StoredRuleKind
-import uniffi.kaisen_ffi.clearRecentLogs
-import uniffi.kaisen_ffi.getRecentLogs
 
 private const val TAILSCALE_KEYS_URL = "https://login.tailscale.com/admin/settings/keys"
 
 @Composable
-fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Unit) {
+fun SettingsTab(
+    settings: Settings,
+    connected: Boolean,
+    onOpenLogs: () -> Unit,
+    update: (Settings) -> Unit,
+) {
     val uriHandler = LocalUriHandler.current
     var editing by remember { mutableStateOf<StoredProxy?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
 
     if (connected) Text("Settings take effect on the next connection.")
 
-    Section("Tailscale") {
+    Section("Tailnet") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Enable Tailscale", Modifier.weight(1f))
             Switch(
@@ -56,8 +50,8 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
         }
     }
 
-    Section("HTTP/2 Proxy") {
-        ProxyChoice("Off", settings.selected == null, { update(settings.copy(selected = null)) })
+    Section("Proxy") {
+        ProxyChoice("Off (Direct)", settings.selected == null, { update(settings.copy(selected = null)) })
         settings.profiles.forEach { profile ->
             val relay = profile.dialerProxyId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
             val address = if (relay != null) "${profile.host}:${profile.port} · via ${relay.displayName}" else "${profile.host}:${profile.port}"
@@ -76,7 +70,23 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
         TextButton(onClick = { editing = StoredProxy() }) { Text("Add profile") }
     }
 
-    Section("Routing Rules") {
+    Section("Development") {
+        TextButton(onClick = { dialog = "cidr" }) { Text("Localhost CIDR · ${settings.cidr}") }
+        if (settings.forwards.isNotEmpty()) {
+            Text("Port forwards", style = MaterialTheme.typography.labelLarge)
+            settings.forwards.forEach { forward ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${forward.virtual} → 127.0.0.1:${forward.local}", Modifier.weight(1f))
+                    TextButton(onClick = { update(settings.copy(forwards = settings.forwards - forward)) }) {
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { dialog = "forward" }) { Text("Add port forward") }
+    }
+
+    Section("Routing") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Bypass China (CN)", Modifier.weight(1f))
             Switch(
@@ -111,30 +121,26 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                 }
             }
         }
-        TextButton(onClick = { dialog = "rule" }) { Text("Add rule") }
-    }
-
-    Section("Localhost") {
-        TextButton(onClick = { dialog = "cidr" }) { Text("Virtual CIDR · ${settings.cidr}") }
-        Text("Port forwards", style = MaterialTheme.typography.labelLarge)
-        settings.forwards.forEach { forward ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${forward.virtual} → 127.0.0.1:${forward.local}", Modifier.weight(1f))
-                TextButton(onClick = { update(settings.copy(forwards = settings.forwards - forward)) }) {
-                    Text("Remove")
-                }
-            }
-        }
-        TextButton(onClick = { dialog = "forward" }) { Text("Add port forward") }
-    }
-
-    Section("Bypass Domains") {
-        Text(settings.bypass.joinToString("\n").ifBlank { "None" })
-        TextButton(onClick = { dialog = "domains" }) { Text("Edit domains") }
+        TextButton(onClick = { dialog = "rule" }) { Text("Add routing rule") }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        Text("Bypass domains", style = MaterialTheme.typography.labelLarge)
+        Text(settings.bypass.joinToString(", ").ifBlank { "None" }, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { dialog = "domains" }) { Text("Edit bypass domains") }
     }
 
     Section("Diagnostics") {
-        TextButton(onClick = { dialog = "logs" }) { Text("View debug logs") }
+        TextButton(onClick = onOpenLogs) { Text("Debug logs") }
+    }
+
+    Section("About") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Version")
+            Text("0.1.0", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Virtual DNS")
+            Text("198.18.0.2", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 
     val dismiss = { dialog = null }
@@ -195,52 +201,6 @@ fun SettingsTab(settings: Settings, connected: Boolean, update: (Settings) -> Un
                     update(settings.copy(rules = settings.rules + newRule))
                     dismiss()
                 },
-            )
-        }
-        "logs" -> {
-            val clipboard = LocalClipboardManager.current
-            val context = LocalContext.current
-            var logs by remember { mutableStateOf(runCatching { getRecentLogs() }.getOrDefault(emptyList())) }
-            AlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text("Debug Logs") },
-                text = {
-                    val content = if (logs.isEmpty()) "No logs yet." else logs.joinToString("\n")
-                    Text(
-                        content,
-                        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
-                },
-                confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TextButton(onClick = { logs = runCatching { getRecentLogs() }.getOrDefault(emptyList()) }) {
-                            Text("Refresh")
-                        }
-                        TextButton(
-                            onClick = { clipboard.setText(AnnotatedString(logs.joinToString("\n"))) },
-                            enabled = logs.isNotEmpty(),
-                        ) { Text("Copy") }
-                        TextButton(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, logs.joinToString("\n"))
-                                }
-                                context.startActivity(Intent.createChooser(intent, "Share Debug Logs"))
-                            },
-                            enabled = logs.isNotEmpty(),
-                        ) { Text("Share") }
-                        TextButton(
-                            onClick = {
-                                runCatching { clearRecentLogs() }
-                                logs = emptyList()
-                            },
-                            enabled = logs.isNotEmpty(),
-                        ) { Text("Clear") }
-                    }
-                },
-                dismissButton = { TextButton(onClick = dismiss) { Text("Close") } },
             )
         }
     }

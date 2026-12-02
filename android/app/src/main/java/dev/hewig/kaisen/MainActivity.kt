@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.ui.DebugLogsScreen
 import dev.hewig.kaisen.ui.SettingsTab
 import dev.hewig.kaisen.ui.TrafficDetailsScreen
 import dev.hewig.kaisen.ui.TunnelTab
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
             var settings by remember { mutableStateOf(Settings.load(this)) }
             var tab by rememberSaveable { mutableIntStateOf(0) }
             var trafficDetailsTab by rememberSaveable { mutableStateOf<Int?>(null) }
+            var showingLogs by rememberSaveable { mutableStateOf(false) }
             val dark = isSystemInDarkTheme()
             val colorScheme = when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(this)
@@ -65,6 +67,9 @@ class MainActivity : ComponentActivity() {
                 if (activeTrafficTab != null) {
                     BackHandler { trafficDetailsTab = null }
                     TrafficDetailsScreen(initialTab = activeTrafficTab, onBack = { trafficDetailsTab = null })
+                } else if (showingLogs) {
+                    BackHandler { showingLogs = false }
+                    DebugLogsScreen(onBack = { showingLogs = false })
                 } else {
                     Scaffold { padding ->
                         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -95,7 +100,11 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     } else {
-                                        SettingsTab(settings, state.active != null) {
+                                        SettingsTab(
+                                            settings = settings,
+                                            connected = state.active != null,
+                                            onOpenLogs = { showingLogs = true },
+                                        ) {
                                             it.save(this@MainActivity)
                                             settings = it
                                         }

@@ -26,7 +26,7 @@ struct ProxyProfilesListView: View {
 
             Section("Profiles") {
                 ForEach($profiles) { $profile in
-                    HStack {
+                    HStack(spacing: 12) {
                         Button {
                             selectedProfileID = profile.id
                         } label: {
@@ -52,10 +52,17 @@ struct ProxyProfilesListView: View {
                         NavigationLink {
                             ProxyProfileEditorView(profile: $profile, allProfiles: profiles)
                         } label: {
-                            Image(systemName: "info.circle")
-                                .foregroundStyle(.tint)
+                            EmptyView()
                         }
-                        .fixedSize()
+                        .frame(width: 20)
+                    }
+                    .contextMenu {
+                        Button("Select") {
+                            selectedProfileID = profile.id
+                        }
+                        Button("Delete", role: .destructive) {
+                            deleteProfile(id: profile.id)
+                        }
                     }
                 }
                 .onDelete { offsets in
@@ -98,6 +105,16 @@ struct ProxyProfilesListView: View {
             return "\(profile.addressText) · via \(dialer.displayName)"
         }
         return profile.addressText
+    }
+
+    private func deleteProfile(id: UUID) {
+        profiles.removeAll { $0.id == id }
+        for idx in profiles.indices where profiles[idx].dialerProxyID == id {
+            profiles[idx].dialerProxyID = nil
+        }
+        if selectedProfileID == id {
+            selectedProfileID = profiles.first?.id
+        }
     }
 }
 
@@ -210,35 +227,34 @@ private struct ProxyProfileFieldsForm: View {
                         .focused($focusedField, equals: .username)
                         .onSubmit { focusedField = .password }
                 }
-                LabeledContent("Password") {
-                    HStack(spacing: 8) {
-                        Group {
-                            if showPassword {
-                                TextField("Optional", text: $profile.password)
-                            } else {
-                                SecureField("Optional", text: $profile.password)
-                            }
+                HStack(spacing: 8) {
+                    Text("Password")
+                        .layoutPriority(1)
+                    Group {
+                        if showPassword {
+                            TextField("Optional", text: $profile.password)
+                        } else {
+                            SecureField("Optional", text: $profile.password)
                         }
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .multilineTextAlignment(.trailing)
-                        .textContentType(.password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .password)
-                        .onSubmit { focusedField = nil }
-
-                        Button {
-                            showPassword.toggle()
-                        } label: {
-                            Image(systemName: showPassword ? "eye.slash" : "eye")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
                     }
-                    .frame(maxWidth: .infinity)
+                    .lineLimit(1)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                    .multilineTextAlignment(.trailing)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: .password)
+                    .onSubmit { focusedField = nil }
+
+                    Button {
+                        showPassword.toggle()
+                    } label: {
+                        Image(systemName: showPassword ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
                 }
             }
 
