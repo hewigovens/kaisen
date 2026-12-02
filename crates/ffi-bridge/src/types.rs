@@ -92,6 +92,36 @@ pub struct TunnelStats {
     pub dns_queries: u64,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConnectionEvent {
+    pub timestamp: u64,
+    pub target: String,
+    pub route: String,
+    pub outbound: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DnsQueryEvent {
+    pub timestamp: u64,
+    pub domain: String,
+}
+
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct TrafficDetails {
+    pub stats: TunnelStats,
+    pub active_connections: Vec<ConnectionEvent>,
+    pub recent_connections: Vec<ConnectionEvent>,
+    pub recent_dns: Vec<DnsQueryEvent>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ProxyValidationResult {
+    pub ok: bool,
+    pub latency_ms: u32,
+    pub message: String,
+}
+
 /// Platform callback for protecting outbound sockets from VPN routing loops.
 /// No-op on iOS; delegates to `VpnService.protect(fd)` on Android.
 #[uniffi::export(callback_interface)]

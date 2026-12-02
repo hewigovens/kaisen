@@ -52,6 +52,14 @@ pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
 
 /// Intercept UDP/53 packets destined for `VIRTUAL_DNS_IP` and craft a raw IPv4+UDP DNS response.
 pub fn try_handle_dns_udp_packet(pkt: &[u8], dns: &DnsDispatcher) -> Option<Vec<u8>> {
+    try_handle_dns_udp_packet_with_domain(pkt, dns).map(|(resp, _)| resp)
+}
+
+/// Same as `try_handle_dns_udp_packet`, also returning the queried domain name if parseable.
+pub fn try_handle_dns_udp_packet_with_domain(
+    pkt: &[u8],
+    dns: &DnsDispatcher,
+) -> Option<(Vec<u8>, Option<String>)> {
     if pkt.first()? >> 4 != 4 {
         return None;
     }
@@ -68,13 +76,40 @@ pub fn try_handle_dns_udp_packet(pkt: &[u8], dns: &DnsDispatcher) -> Option<Vec<
         return None;
     }
 
+    let domain = parse_dns_qname(udp.payload());
     let dns_resp = dns.handle_query(udp.payload())?;
     let src_ip = ip.src_addr();
     let src_port = udp.src_port();
 
-    Some(build_ipv4_udp_packet(
-        dst_ip, 53, src_ip, src_port, &dns_resp,
+    Some((
+        build_ipv4_udp_packet(dst_ip, 53, src_ip, src_port, &dns_resp),
+        domain,
     ))
+}
+
+fn parse_dns_qname(dns_payload: &[u8]) -> Option<String> {
+    if dns_payload.len() < 13 {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut labels = Vec::new();
+    while pos < dns_payload.len() {
+        let len = dns_payload[pos] as usize;
+        pos += 1;
+        if len == 0 {
+            break;
+        }
+        if len > 63 || pos + len > dns_payload.len() {
+            return None;
+        }
+        labels.push(std::str::from_utf8(&dns_payload[pos..pos + len]).ok()?);
+        pos += len;
+    }
+    if labels.is_empty() {
+        None
+    } else {
+        Some(labels.join("."))
+    }
 }
 
 pub(super) fn to_smol_ip(ip: IpAddr) -> IpAddress {

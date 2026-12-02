@@ -147,6 +147,8 @@ private struct ProxyProfileFieldsForm: View {
     @Binding var profile: StoredProxyProfile
     let allProfiles: [StoredProxyProfile]
     @State private var showPassword = false
+    @State private var validating = false
+    @State private var validationResult: ProxyValidationResult?
     @FocusState private var focusedField: Field?
 
     private var relayCandidates: [StoredProxyProfile] {
@@ -249,6 +251,70 @@ private struct ProxyProfileFieldsForm: View {
                         }
                     }
                 }
+            }
+
+            Section {
+                Button {
+                    runValidation()
+                } label: {
+                    HStack {
+                        Text(validating ? "Validating..." : "Validate Proxy")
+                        Spacer()
+                        if validating {
+                            ProgressView()
+                        } else if let res = validationResult {
+                            Image(systemName: res.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(res.ok ? .green : .red)
+                        }
+                    }
+                }
+                .disabled(validating || profile.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if let res = validationResult {
+                    Text(res.message)
+                        .font(.footnote)
+                        .foregroundStyle(res.ok ? .green : .red)
+                }
+            }
+        }
+    }
+
+    private func runValidation() {
+        focusedField = nil
+        validating = true
+        validationResult = nil
+
+        let current = profile
+        let others = allProfiles
+        Task.detached(priority: .userInitiated) {
+            let validOthers = others.filter {
+                !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            let nameByID = Dictionary(uniqueKeysWithValues: validOthers.map { ($0.id, $0.displayName) })
+            let ffiOthers = validOthers.map { p in
+                ProxyProfile(
+                    name: p.displayName,
+                    host: p.host.trimmingCharacters(in: .whitespacesAndNewlines),
+                    port: p.port,
+                    sni: p.sni.isEmpty ? nil : p.sni,
+                    username: p.username.isEmpty ? nil : p.username,
+                    password: p.password.isEmpty ? nil : p.password,
+                    dialerProxy: p.dialerProxyID.flatMap { nameByID[$0] }
+                )
+            }
+            let ffiTarget = ProxyProfile(
+                name: current.displayName,
+                host: current.host.trimmingCharacters(in: .whitespacesAndNewlines),
+                port: current.port,
+                sni: current.sni.isEmpty ? nil : current.sni,
+                username: current.username.isEmpty ? nil : current.username,
+                password: current.password.isEmpty ? nil : current.password,
+                dialerProxy: current.dialerProxyID.flatMap { nameByID[$0] }
+            )
+            let result = validateProxy(profile: ffiTarget, allProfiles: ffiOthers)
+            await MainActor.run {
+                validationResult = result
+                validating = false
             }
         }
     }

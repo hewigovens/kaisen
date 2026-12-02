@@ -2,11 +2,20 @@ mod engine;
 mod log_buffer;
 mod types;
 
-pub use engine::KaisenEngine;
+pub use engine::{validate_proxy_profile, KaisenEngine};
 pub use types::{
-    KaisenConfig, KaisenError, PortForward, ProxyProfile, RoutingRuleConfig, RuleActionKind,
-    RuleKind, SocketProtector, TunnelStats,
+    ConnectionEvent, DnsQueryEvent, KaisenConfig, KaisenError, PortForward, ProxyProfile,
+    ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind, SocketProtector,
+    TrafficDetails, TunnelStats,
 };
+
+#[uniffi::export]
+pub fn validate_proxy(
+    profile: ProxyProfile,
+    all_profiles: Vec<ProxyProfile>,
+) -> ProxyValidationResult {
+    validate_proxy_profile(profile, all_profiles)
+}
 
 #[uniffi::export]
 pub fn get_recent_logs() -> Vec<String> {

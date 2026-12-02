@@ -115,6 +115,29 @@ final class TunnelManager {
         stats = .zero
     }
 
+    func fetchTrafficDetails() async -> TrafficDetailsPayload {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              isConnectedOrConnecting,
+              let msg = "traffic".data(using: .utf8)
+        else { return .empty }
+
+        return await withCheckedContinuation { continuation in
+            do {
+                try session.sendProviderMessage(msg) { data in
+                    if let data,
+                       let decoded = try? JSONDecoder().decode(TrafficDetailsPayload.self, from: data)
+                    {
+                        continuation.resume(returning: decoded)
+                    } else {
+                        continuation.resume(returning: .empty)
+                    }
+                }
+            } catch {
+                continuation.resume(returning: .empty)
+            }
+        }
+    }
+
     func fetchLogs() async -> [String] {
         if let session = manager?.connection as? NETunnelProviderSession,
            isConnectedOrConnecting,

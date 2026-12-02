@@ -1,12 +1,15 @@
 use crate::log_buffer;
 use crate::types::{
-    FfiProtectorAdapter, KaisenConfig, KaisenError, ProxyProfile, RoutingRuleConfig,
-    RuleActionKind, RuleKind, SocketProtector, TunnelStats,
+    ConnectionEvent, DnsQueryEvent, FfiProtectorAdapter, KaisenConfig, KaisenError, ProxyProfile,
+    ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind, SocketProtector,
+    TrafficDetails, TunnelStats,
 };
 use kaisen_local_dev::{LocalDevConfig, LocalDevOutbound};
 use kaisen_proxy_h2::{H2ProxyConfig, H2ProxyOutbound};
 use kaisen_vpn_core::dns::{DnsDispatcher, FakeIpPool};
-use kaisen_vpn_core::outbound::{DirectOutbound, Outbound, SocketProtector as CoreSocketProtector};
+use kaisen_vpn_core::outbound::{
+    DirectOutbound, Outbound, SocketProtector as CoreSocketProtector, TargetAddr,
+};
 use kaisen_vpn_core::router::{IpCidr, Router, RouterConfig};
 use kaisen_vpn_core::rules::{
     parse_country_code, CompiledRuleSet, GeoIpTable, LazyDnsResolver, RoutingRule, RuleAction,
@@ -267,8 +270,138 @@ impl KaisenEngine {
         }
     }
 
+    pub fn traffic_details(&self) -> TrafficDetails {
+        let stats = self.stats();
+        let active_connections = self
+            .stats
+            .active_connections()
+            .into_iter()
+            .map(|c| ConnectionEvent {
+                timestamp: c.timestamp,
+                target: c.target,
+                route: c.route,
+                outbound: c.outbound,
+                active: true,
+            })
+            .collect();
+        let recent_connections = self
+            .stats
+            .recent_connections()
+            .into_iter()
+            .map(|c| ConnectionEvent {
+                timestamp: c.timestamp,
+                target: c.target,
+                route: c.route,
+                outbound: c.outbound,
+                active: c.active,
+            })
+            .collect();
+        let recent_dns = self
+            .stats
+            .recent_dns_queries()
+            .into_iter()
+            .map(|d| DnsQueryEvent {
+                timestamp: d.timestamp,
+                domain: d.domain,
+            })
+            .collect();
+        TrafficDetails {
+            stats,
+            active_connections,
+            recent_connections,
+            recent_dns,
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.lock().is_some()
+    }
+}
+
+/// Validate an HTTP/2 proxy profile (including any `dialer_proxy` chain in `all_profiles`)
+/// by performing a live TLS + ALPN `h2` + `CONNECT` probe with a 6-second timeout.
+pub fn validate_proxy_profile(
+    mut profile: ProxyProfile,
+    all_profiles: Vec<ProxyProfile>,
+) -> ProxyValidationResult {
+    log_buffer::init_logging();
+    kaisen_proxy_h2::ensure_crypto_provider();
+
+    if profile.name.trim().is_empty() {
+        profile.name = profile.host.trim().to_string();
+    }
+    let target_name = profile.name.trim().to_string();
+    if profile.host.trim().is_empty() || profile.port == 0 {
+        return ProxyValidationResult {
+            ok: false,
+            latency_ms: 0,
+            message: "Invalid host or port".to_string(),
+        };
+    }
+
+    let mut profiles: Vec<ProxyProfile> = all_profiles
+        .into_iter()
+        .filter(|p| p.name.trim() != target_name && !p.host.trim().is_empty())
+        .collect();
+    profiles.push(profile);
+
+    let proxy_map = match build_proxy_map(&profiles, None) {
+        Ok(m) => m,
+        Err(e) => {
+            return ProxyValidationResult {
+                ok: false,
+                latency_ms: 0,
+                message: e.to_string(),
+            };
+        }
+    };
+
+    let Some(outbound) = proxy_map.get(&target_name).cloned() else {
+        return ProxyValidationResult {
+            ok: false,
+            latency_ms: 0,
+            message: "Failed to build proxy profile".to_string(),
+        };
+    };
+
+    let rt = match RuntimeBuilder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            return ProxyValidationResult {
+                ok: false,
+                latency_ms: 0,
+                message: format!("Runtime error: {e}"),
+            };
+        }
+    };
+
+    let start = std::time::Instant::now();
+    let probe_target = TargetAddr::Domain("example.com".to_string(), 443);
+    let res = rt.block_on(async move {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            outbound.dial_tcp(probe_target),
+        )
+        .await
+    });
+    let elapsed_ms = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
+
+    match res {
+        Ok(Ok(_stream)) => ProxyValidationResult {
+            ok: true,
+            latency_ms: elapsed_ms,
+            message: format!("Connected ({elapsed_ms} ms)"),
+        },
+        Ok(Err(e)) => ProxyValidationResult {
+            ok: false,
+            latency_ms: elapsed_ms,
+            message: e.to_string(),
+        },
+        Err(_) => ProxyValidationResult {
+            ok: false,
+            latency_ms: elapsed_ms,
+            message: "Timed out after 6s".to_string(),
+        },
     }
 }
 

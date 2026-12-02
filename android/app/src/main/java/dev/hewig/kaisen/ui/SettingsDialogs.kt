@@ -22,6 +22,11 @@ import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.StoredRule
 import dev.hewig.kaisen.data.StoredRuleAction
 import dev.hewig.kaisen.data.StoredRuleKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.kaisen_ffi.ProxyValidationResult
+import uniffi.kaisen_ffi.validateProxy
 
 internal fun portNumber(text: String) = text.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -124,6 +129,9 @@ internal fun ProxyEditor(
     var draft by remember(profile) { mutableStateOf(profile) }
     var port by remember(profile) { mutableStateOf(profile.port.toString()) }
     val number = portNumber(port)
+    val scope = rememberCoroutineScope()
+    var validating by remember { mutableStateOf(false) }
+    var validation by remember { mutableStateOf<ProxyValidationResult?>(null) }
     Editor(
         if (delete == null) "Add proxy profile" else "Edit proxy profile",
         dismiss,
@@ -156,6 +164,43 @@ internal fun ProxyEditor(
                     { draft = draft.copy(dialerProxyId = candidate.id) },
                 )
             }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    val p = number ?: return@OutlinedButton
+                    validating = true
+                    validation = null
+                    scope.launch {
+                        val candidate = draft.copy(
+                            host = draft.host.trim(),
+                            name = draft.name.trim(),
+                            sni = draft.sni.trim(),
+                            port = p,
+                        )
+                        val nameById = relayCandidates.associate { it.id to it.displayName }
+                        val res = withContext(Dispatchers.IO) {
+                            validateProxy(
+                                candidate.profile(nameById),
+                                relayCandidates.filter { it.host.isNotBlank() }.map { it.profile(nameById) },
+                            )
+                        }
+                        validation = res
+                        validating = false
+                    }
+                },
+                enabled = !validating && number != null && draft.host.isNotBlank(),
+            ) {
+                Text(if (validating) "Validating…" else "Validate proxy")
+            }
+        }
+        validation?.let { res ->
+            Text(
+                res.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (res.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
         }
         delete?.let { TextButton(onClick = it) { Text("Delete profile", color = MaterialTheme.colorScheme.error) } }
     }

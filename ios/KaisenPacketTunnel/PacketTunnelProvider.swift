@@ -84,6 +84,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 dnsQueries: s.dnsQueries
             )
             completionHandler(try? JSONEncoder().encode(payload))
+        case "traffic":
+            guard let engine else {
+                completionHandler(nil)
+                return
+            }
+            let d = engine.trafficDetails()
+            let payload = TrafficDetailsPayload(
+                stats: TunnelStatsPayload(
+                    bytesTx: d.stats.bytesTx,
+                    bytesRx: d.stats.bytesRx,
+                    activeTcpSessions: d.stats.activeTcpSessions,
+                    totalTcpSessions: d.stats.totalTcpSessions,
+                    dnsQueries: d.stats.dnsQueries
+                ),
+                activeConnections: d.activeConnections.map {
+                    ConnectionEventPayload(
+                        timestamp: $0.timestamp,
+                        target: $0.target,
+                        route: $0.route,
+                        outbound: $0.outbound,
+                        active: $0.active
+                    )
+                },
+                recentConnections: d.recentConnections.map {
+                    ConnectionEventPayload(
+                        timestamp: $0.timestamp,
+                        target: $0.target,
+                        route: $0.route,
+                        outbound: $0.outbound,
+                        active: $0.active
+                    )
+                },
+                recentDns: d.recentDns.map {
+                    DnsQueryEventPayload(timestamp: $0.timestamp, domain: $0.domain)
+                }
+            )
+            completionHandler(try? JSONEncoder().encode(payload))
         case "logs":
             let logs = getRecentLogs()
             completionHandler(try? JSONEncoder().encode(logs))

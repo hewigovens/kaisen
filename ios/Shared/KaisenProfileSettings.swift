@@ -273,3 +273,32 @@ struct TunnelStatsPayload: Codable, Equatable {
         dnsQueries: 0
     )
 }
+
+struct ConnectionEventPayload: Codable, Equatable, Identifiable {
+    var id: String { "\(timestamp)-\(target)-\(outbound)-\(active)" }
+    var timestamp: UInt64
+    var target: String
+    var route: String
+    var outbound: String
+    var active: Bool
+}
+
+struct DnsQueryEventPayload: Codable, Equatable, Identifiable {
+    var id: String { "\(timestamp)-\(domain)" }
+    var timestamp: UInt64
+    var domain: String
+}
+
+struct TrafficDetailsPayload: Codable, Equatable {
+    var stats: TunnelStatsPayload
+    var activeConnections: [ConnectionEventPayload]
+    var recentConnections: [ConnectionEventPayload]
+    var recentDns: [DnsQueryEventPayload]
+
+    static let empty = TrafficDetailsPayload(
+        stats: .zero,
+        activeConnections: [],
+        recentConnections: [],
+        recentDns: []
+    )
+}

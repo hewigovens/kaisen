@@ -2,8 +2,8 @@ mod device;
 mod packet;
 mod stats;
 
-pub use packet::try_handle_dns_udp_packet;
-pub use stats::{TunnelStats, TunnelStatsSnapshot};
+pub use packet::{try_handle_dns_udp_packet, try_handle_dns_udp_packet_with_domain};
+pub use stats::{ConnectionRecord, DnsQueryRecord, TunnelStats, TunnelStatsSnapshot};
 
 use crate::dns::{is_fake_ip, DnsDispatcher};
 use crate::router::Router;
@@ -115,8 +115,11 @@ pub async fn run_tunnel_loop(
                 };
                 stats.bytes_tx.fetch_add(pkt.len() as u64, Ordering::Relaxed);
 
-                if let Some(dns_reply_pkt) = try_handle_dns_udp_packet(&pkt, &dns) {
+                if let Some((dns_reply_pkt, domain)) = try_handle_dns_udp_packet_with_domain(&pkt, &dns) {
                     stats.dns_queries.fetch_add(1, Ordering::Relaxed);
+                    if let Some(d) = domain {
+                        stats.record_dns_query(d);
+                    }
                     device.tx_queue.push_back(dns_reply_pkt);
                     continue;
                 }
@@ -152,6 +155,7 @@ pub async fn run_tunnel_loop(
                                 flow_key,
                                 Arc::clone(&router),
                                 Arc::clone(&dns),
+                                Arc::clone(&stats),
                                 to_outbound_rx,
                                 bridge_tx.clone(),
                                 rx_permits,
@@ -233,11 +237,13 @@ pub async fn run_tunnel_loop(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_tcp_bridge(
     handle: SocketHandle,
     flow: TcpFlowKey,
     router: Arc<Router>,
     dns: Arc<DnsDispatcher>,
+    stats: Arc<TunnelStats>,
     mut from_tun_rx: mpsc::Receiver<Vec<u8>>,
     to_stack_tx: mpsc::Sender<BridgeToStack>,
     rx_permits: Arc<Semaphore>,
@@ -249,14 +255,42 @@ fn spawn_tcp_bridge(
         };
 
         let Some((kind, outbound, target)) = router
-            .route_async(flow.dst_ip, resolved_domain, flow.dst_port)
+            .route_async(flow.dst_ip, resolved_domain.clone(), flow.dst_port)
             .await
         else {
+            let label = resolved_domain
+                .map(|d| format!("{d}:{}", flow.dst_port))
+                .unwrap_or_else(|| format!("{}:{}", flow.dst_ip, flow.dst_port));
+            stats.record_connection_start(label, "Reject", "reject", false);
             trace!(dst = %flow.dst_ip, port = flow.dst_port, "TCP flow rejected by rule");
             let _ = to_stack_tx.send(BridgeToStack::Close { handle }).await;
             return;
         };
         trace!(?kind, outbound = outbound.name(), %target, "dialing TCP flow");
+
+        let route_label = match kind {
+            crate::router::RouteKind::LocalDev => "LocalDev",
+            crate::router::RouteKind::Tailnet => "Tailnet",
+            crate::router::RouteKind::Proxy => "Proxy",
+            crate::router::RouteKind::Direct => "Direct",
+            crate::router::RouteKind::Reject => "Reject",
+        };
+        let conn_id =
+            stats.record_connection_start(target.to_string(), route_label, outbound.name(), true);
+
+        struct ActiveGuard {
+            stats: Arc<TunnelStats>,
+            id: u64,
+        }
+        impl Drop for ActiveGuard {
+            fn drop(&mut self) {
+                self.stats.record_connection_end(self.id);
+            }
+        }
+        let _active_guard = ActiveGuard {
+            stats: Arc::clone(&stats),
+            id: conn_id,
+        };
 
         let stream = match outbound.dial_tcp(target.clone()).await {
             Ok(s) => s,

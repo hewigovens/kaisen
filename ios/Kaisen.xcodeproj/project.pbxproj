@@ -131,7 +131,8 @@
     "A00000000000000000000024": {
       "isa": "PBXGroup",
       "children": [
-        "F00000000000000000000015"
+        "F00000000000000000000015",
+        "F00000000000000000000024"
       ],
       "path": "Tunnel",
       "sourceTree": "<group>"
@@ -335,6 +336,12 @@
       "path": "DebugLogsView.swift",
       "sourceTree": "<group>"
     },
+    "F00000000000000000000024": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "TrafficDetailsView.swift",
+      "sourceTree": "<group>"
+    },
     "P00000000000000000000001": {
       "isa": "PBXFileReference",
       "explicitFileType": "wrapper.application",
@@ -446,6 +453,18 @@
       "isa": "PBXBuildFile",
       "fileRef": "F00000000000000000000023"
     },
+    "B00000000000000000000024": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000024"
+    },
+    "B00000000000000000000025": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000010"
+    },
+    "B00000000000000000000026": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000011"
+    },
     "A00000000000000000000100": {
       "isa": "PBXNativeTarget",
       "buildConfigurationList": "A00000000000000000000101",
@@ -480,6 +499,10 @@
         "CODE_SIGN_ENTITLEMENTS": "KaisenApp/KaisenApp.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "DEVELOPMENT_TEAM": "V28VJH6B6S",
+        "FRAMEWORK_SEARCH_PATHS": [
+          "$(inherited)",
+          "$(PROJECT_DIR)/Frameworks"
+        ],
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": "KaisenApp/Info.plist",
         "LD_RUNPATH_SEARCH_PATHS": [
@@ -499,6 +522,10 @@
         "CODE_SIGN_ENTITLEMENTS": "KaisenApp/KaisenApp.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "DEVELOPMENT_TEAM": "V28VJH6B6S",
+        "FRAMEWORK_SEARCH_PATHS": [
+          "$(inherited)",
+          "$(PROJECT_DIR)/Frameworks"
+        ],
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": "KaisenApp/Info.plist",
         "LD_RUNPATH_SEARCH_PATHS": [
@@ -528,14 +555,18 @@
         "B00000000000000000000017",
         "B00000000000000000000018",
         "B00000000000000000000021",
-        "B00000000000000000000023"
+        "B00000000000000000000023",
+        "B00000000000000000000024",
+        "B00000000000000000000025"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     },
     "A00000000000000000000105": {
       "isa": "PBXFrameworksBuildPhase",
       "buildActionMask": "2147483647",
-      "files": [],
+      "files": [
+        "B00000000000000000000026"
+      ],
       "runOnlyForDeploymentPostprocessing": "0"
     },
     "A00000000000000000000109": {

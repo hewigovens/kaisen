@@ -62,9 +62,21 @@ struct TunnelDashboardView: View {
         Section("Live Tunnel Stats") {
             LabeledContent("TX", value: formatBytes(manager.stats.bytesTx))
             LabeledContent("RX", value: formatBytes(manager.stats.bytesRx))
-            LabeledContent("Active TCP", value: "\(manager.stats.activeTcpSessions)")
-            LabeledContent("Total TCP", value: "\(manager.stats.totalTcpSessions)")
-            LabeledContent("DNS Queries", value: "\(manager.stats.dnsQueries)")
+            NavigationLink {
+                TrafficDetailsView(manager: manager, initialTab: .active)
+            } label: {
+                LabeledContent("Active TCP", value: "\(manager.stats.activeTcpSessions)")
+            }
+            NavigationLink {
+                TrafficDetailsView(manager: manager, initialTab: .recent)
+            } label: {
+                LabeledContent("Total TCP", value: "\(manager.stats.totalTcpSessions)")
+            }
+            NavigationLink {
+                TrafficDetailsView(manager: manager, initialTab: .dns)
+            } label: {
+                LabeledContent("DNS Queries", value: "\(manager.stats.dnsQueries)")
+            }
         }
     }
 

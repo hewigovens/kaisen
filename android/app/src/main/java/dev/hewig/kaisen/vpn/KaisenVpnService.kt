@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.kaisen_ffi.KaisenEngine
 import uniffi.kaisen_ffi.SocketProtector
+import uniffi.kaisen_ffi.TrafficDetails
 import uniffi.kaisen_ffi.TunnelStats
 
 data class TunnelState(
@@ -30,6 +31,8 @@ class KaisenVpnService : VpnService() {
     companion object {
         private val status = MutableStateFlow(TunnelState())
         val state = status.asStateFlow()
+        @Volatile private var activeEngine: KaisenEngine? = null
+        fun trafficDetails(): TrafficDetails? = runCatching { activeEngine?.trafficDetails() }.getOrNull()
         const val STOP = "dev.hewig.kaisen.STOP"
         private const val CHANNEL = "tunnel"
     }
@@ -64,6 +67,7 @@ class KaisenVpnService : VpnService() {
                 override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
             })
             engine = tunnel
+            activeEngine = tunnel
             val descriptor = Builder().setSession("Kaisen")
                 .addAddress("198.18.0.1", 15)
                 .addRoute("0.0.0.0", 0)
@@ -97,6 +101,7 @@ class KaisenVpnService : VpnService() {
             connectivity.unregisterNetworkCallback(network)
             monitoring = false
         }
+        activeEngine = null
         engine?.let { it.stop(); it.close() }
         engine = null
         status.value = TunnelState(error = error)
