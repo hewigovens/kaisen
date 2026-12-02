@@ -327,8 +327,9 @@
     "F00000000000000000000022": {
       "isa": "PBXFileReference",
       "lastKnownFileType": "file",
-      "path": "geoip.bin",
-      "sourceTree": "<group>"
+      "name": "geoip.bin",
+      "path": "../assets/geoip.bin",
+      "sourceTree": "SOURCE_ROOT"
     },
     "F00000000000000000000023": {
       "isa": "PBXFileReference",

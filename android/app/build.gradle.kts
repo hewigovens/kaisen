@@ -16,6 +16,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true }
+    sourceSets["main"].assets.srcDir("../../assets")
 }
 
 dependencies {
