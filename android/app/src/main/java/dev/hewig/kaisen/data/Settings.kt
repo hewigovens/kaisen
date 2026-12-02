@@ -112,7 +112,7 @@ data class Settings(
             }
         }
 
-        val geoipPath = File(context.filesDir, "geoip.bin").takeIf { it.exists() }?.absolutePath
+        val geoipPath = ensureGeoipFile(context)
 
         return KaisenConfig(
             localDevCidr = cidr,
@@ -141,6 +141,19 @@ data class Settings(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
         private fun prefs(context: Context) = context.getSharedPreferences("kaisen", Context.MODE_PRIVATE)
+
+        private fun ensureGeoipFile(context: Context): String? {
+            val dst = File(context.filesDir, "geoip.bin")
+            runCatching {
+                context.assets.open("geoip.bin").use { input ->
+                    val bytes = input.readBytes()
+                    if (!dst.exists() || dst.length() != bytes.size.toLong()) {
+                        dst.writeBytes(bytes)
+                    }
+                }
+            }
+            return dst.takeIf { it.exists() }?.absolutePath
+        }
 
         fun load(context: Context): Settings =
             prefs(context).getString("settings.v1", null)?.let { raw ->

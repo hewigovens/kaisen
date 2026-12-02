@@ -164,7 +164,8 @@
       "children": [
         "F00000000000000000000009",
         "F00000000000000000000013",
-        "F00000000000000000000014"
+        "F00000000000000000000014",
+        "F00000000000000000000022"
       ],
       "path": "Shared",
       "sourceTree": "<group>"
@@ -321,6 +322,12 @@
       "path": "RoutingRulesView.swift",
       "sourceTree": "<group>"
     },
+    "F00000000000000000000022": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "file",
+      "path": "geoip.bin",
+      "sourceTree": "<group>"
+    },
     "P00000000000000000000001": {
       "isa": "PBXFileReference",
       "explicitFileType": "wrapper.application",
@@ -423,6 +430,10 @@
     "B00000000000000000000021": {
       "isa": "PBXBuildFile",
       "fileRef": "F00000000000000000000021"
+    },
+    "B00000000000000000000022": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000022"
     },
     "A00000000000000000000100": {
       "isa": "PBXNativeTarget",
@@ -551,7 +562,8 @@
       "buildConfigurationList": "A00000000000000000000201",
       "buildPhases": [
         "A00000000000000000000204",
-        "A00000000000000000000205"
+        "A00000000000000000000205",
+        "A00000000000000000000206"
       ],
       "buildRules": [],
       "dependencies": [],
@@ -636,6 +648,14 @@
       "buildActionMask": "2147483647",
       "files": [
         "B00000000000000000000009"
+      ],
+      "runOnlyForDeploymentPostprocessing": "0"
+    },
+    "A00000000000000000000206": {
+      "isa": "PBXResourcesBuildPhase",
+      "buildActionMask": "2147483647",
+      "files": [
+        "B00000000000000000000022"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     }
