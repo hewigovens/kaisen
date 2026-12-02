@@ -184,6 +184,7 @@ impl Router {
         if let Some((_, action)) = self.rules.match_fast(dst_ip, domain) {
             return match action {
                 RuleAction::Direct => RouteKind::Direct,
+                RuleAction::Tailnet => RouteKind::Tailnet,
                 RuleAction::Proxy(_) => RouteKind::Proxy,
                 RuleAction::Reject => RouteKind::Reject,
             };
@@ -320,6 +321,13 @@ impl Router {
                     TargetAddr::Ip(SocketAddr::new(ip, port))
                 };
                 Some((RouteKind::Direct, Arc::clone(&self.direct), target))
+            }
+            RuleAction::Tailnet => {
+                let target = match domain {
+                    Some(d) => TargetAddr::Domain(d, port),
+                    None => TargetAddr::Ip(SocketAddr::new(ip, port)),
+                };
+                Some((RouteKind::Tailnet, Arc::clone(&self.tailnet), target))
             }
             RuleAction::Proxy(name) => {
                 let outbound = self

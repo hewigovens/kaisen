@@ -220,6 +220,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let action: RuleActionKind
             switch rule.action {
             case .direct: action = .direct
+            case .tailnet: action = .tailnet
             case .proxy: action = .proxy
             case .reject: action = .reject
             }

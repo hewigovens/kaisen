@@ -60,6 +60,8 @@ struct RoutingRulesView: View {
         switch rule.action {
         case .direct:
             return "Direct"
+        case .tailnet:
+            return "Tailnet"
         case .reject:
             return "Reject"
         case .proxy:

@@ -106,6 +106,7 @@ fun SettingsTab(
         settings.rules.forEach { rule ->
             val target = when (rule.action) {
                 StoredRuleAction.DIRECT -> "Direct"
+                StoredRuleAction.TAILNET -> "Tailnet"
                 StoredRuleAction.REJECT -> "Reject"
                 StoredRuleAction.PROXY -> rule.targetProxyId
                     ?.let { id -> settings.profiles.firstOrNull { it.id == id }?.displayName }

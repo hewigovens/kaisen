@@ -35,6 +35,7 @@ pub enum RuleKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RuleActionKind {
     Direct,
+    Tailnet,
     Proxy,
     Reject,
 }

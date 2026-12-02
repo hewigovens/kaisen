@@ -49,6 +49,7 @@ enum class StoredRuleKind(val label: String, val placeholder: String) {
 @Serializable
 enum class StoredRuleAction(val label: String) {
     DIRECT("Direct"),
+    TAILNET("Tailnet"),
     PROXY("Proxy"),
     REJECT("Reject"),
 }
@@ -105,6 +106,7 @@ data class Settings(
                 }
                 val action = when (rule.action) {
                     StoredRuleAction.DIRECT -> RuleActionKind.DIRECT
+                    StoredRuleAction.TAILNET -> RuleActionKind.TAILNET
                     StoredRuleAction.PROXY -> RuleActionKind.PROXY
                     StoredRuleAction.REJECT -> RuleActionKind.REJECT
                 }

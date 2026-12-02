@@ -581,6 +581,7 @@ fn compile_rules(
 
         let action = match rc.action {
             RuleActionKind::Direct => RuleAction::Direct,
+            RuleActionKind::Tailnet => RuleAction::Tailnet,
             RuleActionKind::Reject => RuleAction::Reject,
             RuleActionKind::Proxy => {
                 let target = rc

@@ -62,6 +62,7 @@ enum StoredRuleKind: String, Codable, CaseIterable, Identifiable {
 
 enum StoredRuleAction: String, Codable, CaseIterable, Identifiable {
     case direct
+    case tailnet
     case proxy
     case reject
 
@@ -70,6 +71,7 @@ enum StoredRuleAction: String, Codable, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .direct: return "Direct"
+        case .tailnet: return "Tailnet"
         case .proxy: return "Proxy"
         case .reject: return "Reject"
         }

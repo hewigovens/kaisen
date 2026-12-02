@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleAction {
     Direct,
+    Tailnet,
     Proxy(String),
     Reject,
 }
