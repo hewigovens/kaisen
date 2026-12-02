@@ -20,6 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.ui.SettingsTab
+import dev.hewig.kaisen.ui.TunnelTab
+import dev.hewig.kaisen.vpn.KaisenVpnService
 
 class MainActivity : ComponentActivity() {
     private var permissionMessage by mutableStateOf<String?>(null)
@@ -88,16 +92,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
         }
     }
 }

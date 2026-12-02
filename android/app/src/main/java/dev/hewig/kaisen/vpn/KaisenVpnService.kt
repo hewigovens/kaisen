@@ -1,4 +1,4 @@
-package dev.hewig.kaisen
+package dev.hewig.kaisen.vpn
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,6 +11,9 @@ import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import dev.hewig.kaisen.MainActivity
+import dev.hewig.kaisen.R
+import dev.hewig.kaisen.data.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.kaisen_ffi.KaisenEngine

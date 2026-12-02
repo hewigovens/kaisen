@@ -1,4 +1,4 @@
-package dev.hewig.kaisen
+package dev.hewig.kaisen.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.hewig.kaisen.data.StoredProxy
 
 internal fun portNumber(text: String) = text.toIntOrNull()?.takeIf { it in 1..65535 }
 

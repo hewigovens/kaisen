@@ -1,4 +1,4 @@
-package dev.hewig.kaisen
+package dev.hewig.kaisen.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
