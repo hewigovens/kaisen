@@ -1,10 +1,37 @@
+use std::future::Future;
 use std::io;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+#[cfg(unix)]
 use tokio::io::unix::AsyncFd;
 
 /// BSD `utun` 4-byte address family headers (big-endian `u32`).
+#[cfg(unix)]
 pub const UTUN_HEADER_IPV4: [u8; 4] = (libc::AF_INET as u32).to_be_bytes();
+#[cfg(unix)]
 pub const UTUN_HEADER_IPV6: [u8; 4] = (libc::AF_INET6 as u32).to_be_bytes();
+
+#[cfg(not(unix))]
+pub const UTUN_HEADER_IPV4: [u8; 4] = 2u32.to_be_bytes();
+#[cfg(not(unix))]
+pub const UTUN_HEADER_IPV6: [u8; 4] = 30u32.to_be_bytes();
+
+/// Platform-agnostic async L3 packet device (`AsyncTun` on Unix, Wintun on Windows).
+pub trait PacketDevice: Send + Sync + 'static {
+    /// Read a single raw IPv4/IPv6 packet from the TUN interface.
+    /// Implementations **must** be cancel-safe for `tokio::select!`.
+    fn read_packet<'a>(
+        &'a self,
+        scratch: &'a mut [u8],
+    ) -> impl Future<Output = io::Result<Vec<u8>>> + Send + 'a;
+
+    /// Write a single raw IPv4/IPv6 packet to the TUN interface, optionally reusing `scratch`.
+    fn write_packet_with_scratch<'a>(
+        &'a self,
+        ip_packet: &'a [u8],
+        scratch: &'a mut Vec<u8>,
+    ) -> impl Future<Output = io::Result<usize>> + Send + 'a;
+}
 
 /// Whether the current target OS uses a 4-byte BSD `utun` protocol header.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -46,10 +73,12 @@ pub fn prepend_utun_header(ip_packet: &[u8], out: &mut Vec<u8>) -> io::Result<()
 /// Note: On iOS, `NEPacketTunnelProvider` owns the `utun` fd, so we `dup()` the incoming fd
 /// before taking ownership with `OwnedFd`. That way closing `AsyncTun` never closes iOS's
 /// underlying `packetFlow` fd out from under NetworkExtension.
+#[cfg(unix)]
 pub struct AsyncTun {
     inner: AsyncFd<OwnedFd>,
 }
 
+#[cfg(unix)]
 impl AsyncTun {
     /// Duplicate `raw_fd`, set `O_NONBLOCK`, and wrap in `tokio::io::unix::AsyncFd`.
     pub fn from_raw_fd_dup(raw_fd: RawFd) -> io::Result<Self> {
@@ -157,6 +186,21 @@ impl AsyncTun {
         let mut scratch = Vec::new();
         self.write_packet_with_scratch(ip_packet, &mut scratch)
             .await
+    }
+}
+
+#[cfg(unix)]
+impl PacketDevice for AsyncTun {
+    async fn read_packet(&self, scratch: &mut [u8]) -> io::Result<Vec<u8>> {
+        AsyncTun::read_packet(self, scratch).await
+    }
+
+    async fn write_packet_with_scratch(
+        &self,
+        ip_packet: &[u8],
+        scratch: &mut Vec<u8>,
+    ) -> io::Result<usize> {
+        AsyncTun::write_packet_with_scratch(self, ip_packet, scratch).await
     }
 }
 

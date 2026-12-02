@@ -10,7 +10,9 @@ use kaisen_vpn_core::outbound::{DirectOutbound, Outbound, SocketProtector as Cor
 use kaisen_vpn_core::router::{IpCidr, Router, RouterConfig};
 use kaisen_vpn_core::rules::LazyDnsResolver;
 use kaisen_vpn_core::stack::{run_tunnel_loop, TunnelStats as CoreTunnelStats};
+#[cfg(unix)]
 use kaisen_vpn_core::tun::AsyncTun;
+use kaisen_vpn_core::tun::PacketDevice;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -247,31 +249,24 @@ impl KaisenEngine {
     }
 
     pub fn start(&self, tun_fd: i32) -> Result<(), KaisenError> {
-        let mut guard = self.running.lock();
-        if guard.is_some() {
-            return Err(KaisenError::AlreadyRunning);
+        #[cfg(unix)]
+        {
+            let tun = self
+                .runtime
+                .block_on(async move { AsyncTun::from_raw_fd_dup(tun_fd) })
+                .map_err(|e| KaisenError::StartFailed {
+                    reason: format!("failed to wrap tun_fd {tun_fd}: {e}"),
+                })?;
+            self.start_with_device(tun)
         }
-
-        let router = Arc::clone(&self.router);
-        let dns = Arc::clone(&self.dns);
-        let stats = Arc::clone(&self.stats);
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-
-        let tun = self
-            .runtime
-            .block_on(async move { AsyncTun::from_raw_fd_dup(tun_fd) })
-            .map_err(|e| KaisenError::StartFailed {
-                reason: format!("failed to wrap tun_fd {tun_fd}: {e}"),
-            })?;
-
-        let task = self.runtime.spawn(async move {
-            if let Err(err) = run_tunnel_loop(tun, router, dns, stats, shutdown_rx).await {
-                warn!(error = %err, "kaisen tunnel loop exited with error");
-            }
-        });
-
-        *guard = Some(RunningTunnel { shutdown_tx, task });
-        Ok(())
+        #[cfg(not(unix))]
+        {
+            let _ = tun_fd;
+            Err(KaisenError::StartFailed {
+                reason: "start(tun_fd) is only supported on Unix; use start_with_device on Windows"
+                    .to_string(),
+            })
+        }
     }
 
     pub fn stop(&self) {
@@ -361,6 +356,30 @@ impl KaisenEngine {
 
     pub fn is_running(&self) -> bool {
         self.running.lock().is_some()
+    }
+}
+
+impl KaisenEngine {
+    /// Start the tunnel loop using any platform `PacketDevice` (Unix `AsyncTun` or Windows Wintun).
+    pub fn start_with_device<T: PacketDevice>(&self, tun: T) -> Result<(), KaisenError> {
+        let mut guard = self.running.lock();
+        if guard.is_some() {
+            return Err(KaisenError::AlreadyRunning);
+        }
+
+        let router = Arc::clone(&self.router);
+        let dns = Arc::clone(&self.dns);
+        let stats = Arc::clone(&self.stats);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        let task = self.runtime.spawn(async move {
+            if let Err(err) = run_tunnel_loop(tun, router, dns, stats, shutdown_rx).await {
+                warn!(error = %err, "kaisen tunnel loop exited with error");
+            }
+        });
+
+        *guard = Some(RunningTunnel { shutdown_tx, task });
+        Ok(())
     }
 }
 

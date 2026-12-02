@@ -7,7 +7,7 @@ pub use stats::{ConnectionRecord, DnsQueryRecord, TunnelStats, TunnelStatsSnapsh
 
 use crate::dns::{is_fake_ip, DnsDispatcher};
 use crate::router::Router;
-use crate::tun::AsyncTun;
+use crate::tun::PacketDevice;
 use device::{VirtualTunDevice, MTU};
 use packet::{parse_tcp_syn, to_smol_ip, TcpFlowKey};
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
@@ -43,8 +43,8 @@ struct TcpSession {
 }
 
 /// Run the userspace TUN + `smoltcp` TCP/DNS tunnel loop until `shutdown_rx` signals `true`.
-pub async fn run_tunnel_loop(
-    tun: AsyncTun,
+pub async fn run_tunnel_loop<T: PacketDevice>(
+    tun: T,
     router: Arc<Router>,
     dns: Arc<DnsDispatcher>,
     stats: Arc<TunnelStats>,

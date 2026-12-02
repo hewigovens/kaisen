@@ -1,7 +1,10 @@
 mod dotenv;
+#[cfg(target_os = "macos")]
 mod macos_tunnel;
 mod probe_proxy;
 mod probe_tailscale;
+#[cfg(target_os = "windows")]
+mod windows_tunnel;
 
 use std::env;
 
@@ -12,7 +15,7 @@ fn print_usage() {
            kaisen probe-proxy [host:port]       Test HTTP/2 CONNECT proxy from .env\n\
            kaisen probe-doh <url> [domain]      Test RFC 8484 DoH over HTTP/2\n\
            kaisen probe-tailscale <host:port>   Test native tailscale-rs peer dial from .env\n\
-           kaisen tunnel                        Run macOS utun local tunnel (requires sudo -E)\n"
+           kaisen tunnel                        Run desktop TUN tunnel (macOS utun / Windows Wintun)\n"
     );
 }
 
@@ -37,7 +40,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             probe_proxy::run_doh(url, args.next()).await
         }
         Some("probe-tailscale") => probe_tailscale::run(args.next()).await,
-        Some("tunnel") => macos_tunnel::run(),
+        Some("tunnel") => {
+            #[cfg(target_os = "windows")]
+            {
+                windows_tunnel::run()
+            }
+            #[cfg(target_os = "macos")]
+            {
+                macos_tunnel::run()
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                Err("kaisen tunnel is supported on macOS and Windows".into())
+            }
+        }
         Some("-h" | "--help" | "help") | None => {
             print_usage();
             Ok(())

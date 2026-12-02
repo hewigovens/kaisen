@@ -3,7 +3,10 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UdpSocket};
@@ -70,9 +73,83 @@ impl fmt::Display for TargetAddr {
 }
 
 /// Platform hook to protect outbound sockets from being routed back into the VPN TUN.
-/// No-op on iOS (NEPacketTunnelProvider uses scoped interfaces); calls `VpnService.protect(fd)` on Android.
+/// - Android: calls `VpnService.protect(fd)` via `protect_fd`.
+/// - Windows / macOS CLI: optionally binds outbound sockets to a physical interface index
+///   via `IP_UNICAST_IF` / `IP_BOUND_IF`.
+/// - iOS: no-op (`NEPacketTunnelProvider` uses scoped interfaces).
 pub trait SocketProtector: Send + Sync {
-    fn protect_fd(&self, fd: i32) -> bool;
+    fn protect_fd(&self, _fd: i32) -> bool {
+        true
+    }
+
+    fn bind_interface_index(&self) -> Option<u32> {
+        None
+    }
+}
+
+/// Apply platform socket protection (Android `protect_fd` and/or OS interface binding)
+/// before `connect()` or `bind()`.
+pub(crate) fn protect_socket(
+    socket: &Socket,
+    is_v6: bool,
+    protector: Option<&dyn SocketProtector>,
+) -> io::Result<()> {
+    let Some(p) = protector else {
+        return Ok(());
+    };
+
+    #[cfg(unix)]
+    {
+        let fd = socket.as_raw_fd();
+        if !p.protect_fd(fd) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("SocketProtector::protect_fd({fd}) returned false"),
+            ));
+        }
+
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let Some(if_index) = p.bind_interface_index().and_then(std::num::NonZeroU32::new) {
+            if is_v6 {
+                socket.bind_device_by_index_v6(Some(if_index))?;
+            } else {
+                socket.bind_device_by_index_v4(Some(if_index))?;
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = is_v6;
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(if_index) = p.bind_interface_index() {
+            use windows_sys::Win32::Networking::WinSock::{
+                setsockopt, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF, SOCKET,
+                SOCKET_ERROR,
+            };
+            let raw = socket.as_raw_socket() as SOCKET;
+            // Windows IP_UNICAST_IF expects network byte order; IPV6_UNICAST_IF expects host byte order.
+            let (level, optname, val) = if is_v6 {
+                (IPPROTO_IPV6, IPV6_UNICAST_IF, if_index)
+            } else {
+                (IPPROTO_IP, IP_UNICAST_IF, if_index.to_be())
+            };
+            let rc = unsafe {
+                setsockopt(
+                    raw,
+                    level,
+                    optname,
+                    (&val as *const u32).cast::<u8>(),
+                    std::mem::size_of::<u32>() as i32,
+                )
+            };
+            if rc == SOCKET_ERROR {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -117,18 +194,11 @@ pub async fn connect_tcp_protected(
     socket.set_nonblocking(true)?;
     socket.set_nodelay(true)?;
 
-    if let Some(p) = protector {
-        let fd = socket.as_raw_fd();
-        if !p.protect_fd(fd) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("SocketProtector::protect_fd({fd}) returned false"),
-            ));
-        }
-    }
+    protect_socket(&socket, addr.is_ipv6(), protector)?;
 
     let std_stream: std::net::TcpStream = match socket.connect(&addr.into()) {
         Ok(()) => socket.into(),
+        #[cfg(unix)]
         Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => socket.into(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => socket.into(),
         Err(e) => return Err(e),
@@ -195,15 +265,7 @@ impl Outbound for DirectOutbound {
         };
         let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_nonblocking(true)?;
-        if let Some(p) = &self.protector {
-            let fd = socket.as_raw_fd();
-            if !p.protect_fd(fd) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("SocketProtector::protect_fd({fd}) returned false"),
-                ));
-            }
-        }
+        protect_socket(&socket, bind_addr.is_ipv6(), self.protector.as_deref())?;
         socket.bind(&bind_addr.into())?;
         let std_udp: std::net::UdpSocket = socket.into();
         let udp = UdpSocket::from_std(std_udp)?;

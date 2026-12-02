@@ -1,11 +1,10 @@
-use crate::outbound::SocketProtector;
+use crate::outbound::{protect_socket, SocketProtector};
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -30,15 +29,7 @@ impl DnsTransport for UdpDnsTransport {
     async fn query(&self, wire_query: &[u8]) -> io::Result<Vec<u8>> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_nonblocking(true)?;
-        if let Some(p) = &self.protector {
-            let fd = socket.as_raw_fd();
-            if !p.protect_fd(fd) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("protect_fd({fd}) failed"),
-                ));
-            }
-        }
+        protect_socket(&socket, false, self.protector.as_deref())?;
         let bind_addr: SocketAddr = "0.0.0.0:0".parse().unwrap();
         socket.bind(&bind_addr.into())?;
         let std_udp: std::net::UdpSocket = socket.into();
