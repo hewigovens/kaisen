@@ -96,42 +96,71 @@ struct TunnelDashboardView: View {
 
     private var statsSection: some View {
         Section("Live Tunnel Stats") {
-            LabeledContent("TX", value: formatBytes(manager.stats.bytesTx))
-            LabeledContent("RX", value: formatBytes(manager.stats.bytesRx))
+            SettingsRowLabel(
+                icon: "arrow.up",
+                color: .blue,
+                title: "TX",
+                value: formatBytes(manager.stats.bytesTx)
+            )
+            SettingsRowLabel(
+                icon: "arrow.down",
+                color: .green,
+                title: "RX",
+                value: formatBytes(manager.stats.bytesRx)
+            )
             NavigationLink {
                 TrafficDetailsView(manager: manager, initialTab: .active)
             } label: {
-                LabeledContent("Active TCP", value: "\(manager.stats.activeTcpSessions)")
+                SettingsRowLabel(
+                    icon: "waveform.path.ecg",
+                    color: .teal,
+                    title: "Active TCP",
+                    value: "\(manager.stats.activeTcpSessions)"
+                )
             }
             NavigationLink {
                 TrafficDetailsView(manager: manager, initialTab: .recent)
             } label: {
-                LabeledContent("Total TCP", value: "\(manager.stats.totalTcpSessions)")
+                SettingsRowLabel(
+                    icon: "arrow.left.arrow.right",
+                    color: .purple,
+                    title: "Total TCP",
+                    value: "\(manager.stats.totalTcpSessions)"
+                )
             }
             NavigationLink {
                 TrafficDetailsView(manager: manager, initialTab: .dns)
             } label: {
-                LabeledContent("DNS Queries", value: "\(manager.stats.dnsQueries)")
+                SettingsRowLabel(
+                    icon: "magnifyingglass",
+                    color: .orange,
+                    title: "DNS Queries",
+                    value: "\(manager.stats.dnsQueries)"
+                )
             }
         }
     }
 
     private var activeRoutesSection: some View {
         Section("Active Routing") {
-            LabeledContent("Localhost") {
-                Text(manager.settings.localDevCidr)
-                    .foregroundStyle(.secondary)
-            }
-            LabeledContent("Tailscale") {
-                Text(manager.settings.nativeTailscale.summaryText)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            LabeledContent("HTTP/2 Proxy") {
-                Text(manager.settings.proxySummaryText)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            SettingsRowLabel(
+                icon: "hammer.fill",
+                color: .orange,
+                title: "Localhost",
+                value: manager.settings.localDevCidr
+            )
+            SettingsRowLabel(
+                icon: "point.3.connected.trianglepath.dotted",
+                color: .indigo,
+                title: "Tailscale",
+                value: manager.settings.nativeTailscale.summaryText
+            )
+            SettingsRowLabel(
+                icon: "globe",
+                color: .blue,
+                title: "HTTP/2 Proxy",
+                value: manager.settings.proxySummaryText
+            )
         }
     }
 

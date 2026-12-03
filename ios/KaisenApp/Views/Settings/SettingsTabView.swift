@@ -136,6 +136,7 @@ struct SettingsRowLabel: View {
             Spacer()
             Text(value)
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
