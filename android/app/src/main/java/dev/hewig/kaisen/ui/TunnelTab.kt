@@ -49,7 +49,15 @@ fun TunnelTab(
             Switch(
                 checked = connected,
                 onCheckedChange = toggle,
+                enabled = !state.alwaysOn,
                 modifier = Modifier.semantics { contentDescription = "VPN tunnel" },
+            )
+        }
+        if (state.alwaysOn) {
+            Text(
+                "Always-on VPN is enabled in Android system settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         (message ?: state.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -7,6 +7,19 @@ struct SettingsTabView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Connection") {
+                    NavigationLink {
+                        OnDemandSettingsView(settings: $settings)
+                    } label: {
+                        SettingsRowLabel(
+                            icon: "bolt.shield",
+                            color: .mint,
+                            title: "On Demand",
+                            value: settings.onDemandSummaryText
+                        )
+                    }
+                }
+
                 Section("Tailnet") {
                     NavigationLink {
                         TailscaleSettingsView(config: $settings.nativeTailscale)

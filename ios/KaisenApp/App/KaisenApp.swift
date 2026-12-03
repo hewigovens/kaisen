@@ -37,7 +37,7 @@ struct KaisenApp: App {
             Button(tunnelManager.isConnectedOrConnecting ? "Disconnect" : "Connect") {
                 Task {
                     if tunnelManager.isConnectedOrConnecting {
-                        tunnelManager.disconnect()
+                        await tunnelManager.disconnect()
                     } else {
                         await tunnelManager.connect()
                     }
@@ -49,8 +49,12 @@ struct KaisenApp: App {
                 NSApp.activate(ignoringOtherApps: true)
             }
             Button("Quit") {
-                tunnelManager.disconnect()
-                NSApp.terminate(nil)
+                Task {
+                    if !tunnelManager.settings.connectOnDemand {
+                        await tunnelManager.disconnect()
+                    }
+                    NSApp.terminate(nil)
+                }
             }
             .keyboardShortcut("q")
         } label: {

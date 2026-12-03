@@ -76,7 +76,7 @@ final class TunnelManager {
 
     func toggleConnection() async {
         if isConnectedOrConnecting {
-            disconnect()
+            await disconnect()
         } else {
             await connect()
         }
@@ -97,6 +97,8 @@ final class TunnelManager {
             mgr.protocolConfiguration = proto
             mgr.localizedDescription = "Kaisen (回線)"
             mgr.isEnabled = true
+            mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
+            mgr.isOnDemandEnabled = settings.connectOnDemand
 
             try await mgr.saveToPreferences()
             try await mgr.loadFromPreferences()
@@ -110,9 +112,45 @@ final class TunnelManager {
         }
     }
 
-    func disconnect() {
+    func disconnect() async {
+        if let mgr = manager, mgr.isOnDemandEnabled {
+            mgr.isOnDemandEnabled = false
+            try? await mgr.saveToPreferences()
+            try? await mgr.loadFromPreferences()
+        }
         manager?.connection.stopVPNTunnel()
         stats = .zero
+    }
+
+    /// Push On Demand rule changes to the saved VPN profile without starting the tunnel.
+    func syncOnDemandPreferences() async {
+        settings.save()
+        guard let mgr = manager else { return }
+        mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
+        mgr.isOnDemandEnabled = settings.connectOnDemand
+        do {
+            try await mgr.saveToPreferences()
+            try await mgr.loadFromPreferences()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private static func buildOnDemandRules(for settings: KaisenProfileSettings) -> [NEOnDemandRule] {
+        var rules: [NEOnDemandRule] = []
+        let ssids = settings.trustedSSIDs
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !ssids.isEmpty {
+            let disconnectRule = NEOnDemandRuleDisconnect()
+            disconnectRule.interfaceTypeMatch = .wiFi
+            disconnectRule.ssidMatch = ssids
+            rules.append(disconnectRule)
+        }
+        let connectRule = NEOnDemandRuleConnect()
+        connectRule.interfaceTypeMatch = .any
+        rules.append(connectRule)
+        return rules
     }
 
     func fetchTrafficDetails() async -> TrafficDetailsPayload {

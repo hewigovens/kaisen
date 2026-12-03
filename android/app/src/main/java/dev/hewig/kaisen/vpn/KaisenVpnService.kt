@@ -26,6 +26,7 @@ import uniffi.kaisen_ffi.TunnelStats
 
 data class TunnelState(
     val active: Settings? = null,
+    val alwaysOn: Boolean = false,
     val stats: TunnelStats? = null,
     val tailnetLockCommand: String? = null,
     val error: String? = null,
@@ -59,15 +60,25 @@ class KaisenVpnService : VpnService() {
         }
     }
 
+    private fun isAlwaysOnActive(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isAlwaysOn
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val alwaysOn = isAlwaysOnActive()
         if (intent?.action == STOP) {
+            if (alwaysOn) return START_STICKY
             shutdown()
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (engine != null) return START_NOT_STICKY
+        if (engine != null) {
+            if (status.value.alwaysOn != alwaysOn) {
+                status.value = status.value.copy(alwaysOn = alwaysOn)
+            }
+            return if (alwaysOn) START_STICKY else START_NOT_STICKY
+        }
         try {
-            startForeground(1, notification())
+            startForeground(1, notification(alwaysOn))
             val settings = Settings.load(this)
             val tunnel = KaisenEngine(settings.config(this), object : SocketProtector {
                 override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
@@ -102,13 +113,14 @@ class KaisenVpnService : VpnService() {
             ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
             connectivity.registerDefaultNetworkCallback(network, handler)
             monitoring = true
-            status.value = TunnelState(active = settings)
+            status.value = TunnelState(active = settings, alwaysOn = alwaysOn)
             poll.run()
+            return if (alwaysOn) START_STICKY else START_NOT_STICKY
         } catch (error: Exception) {
             shutdown(error.localizedMessage ?: "Could not start the tunnel.")
             stopSelf(startId)
+            return START_NOT_STICKY
         }
-        return START_NOT_STICKY
     }
 
     override fun onRevoke() {
@@ -133,15 +145,18 @@ class KaisenVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun notification(alwaysOn: Boolean): Notification {
         val manager = requireNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN tunnel", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tunnel).setContentTitle("Kaisen VPN")
-            .setContentText("Tunnel active").setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
-            .build()
+            .setContentText(if (alwaysOn) "Always-on tunnel active" else "Tunnel active")
+            .setContentIntent(open).setOngoing(true)
+        if (!alwaysOn) {
+            val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
+        }
+        return builder.build()
     }
 }

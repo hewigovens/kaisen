@@ -69,7 +69,7 @@ struct TunnelDashboardView: View {
                         if newValue {
                             await manager.connect()
                         } else {
-                            manager.disconnect()
+                            await manager.disconnect()
                         }
                     }
                 }

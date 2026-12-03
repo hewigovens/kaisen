@@ -4,6 +4,7 @@ import SwiftUI
 #if os(macOS)
 enum MacSidebarItem: Hashable {
     case tunnel
+    case onDemand
     case proxy
     case rules
     case tailscale
@@ -36,6 +37,9 @@ struct ContentView: View {
                             .frame(width: 8, height: 8)
                     }
                     .tag(MacSidebarItem.tunnel)
+
+                    sidebarRow("On Demand", icon: "bolt.shield")
+                        .tag(MacSidebarItem.onDemand)
                 }
 
                 Section("Routing") {
@@ -102,6 +106,12 @@ struct ContentView: View {
         .onChange(of: manager.settings) { _, _ in
             manager.saveSettings()
         }
+        .onChange(of: manager.settings.connectOnDemand) { _, _ in
+            Task { await manager.syncOnDemandPreferences() }
+        }
+        .onChange(of: manager.settings.trustedSSIDs) { _, _ in
+            Task { await manager.syncOnDemandPreferences() }
+        }
         #else
         TabView(selection: $selectedTab) {
             TunnelDashboardView(manager: manager)
@@ -118,6 +128,12 @@ struct ContentView: View {
         }
         .onChange(of: manager.settings) { _, _ in
             manager.saveSettings()
+        }
+        .onChange(of: manager.settings.connectOnDemand) { _, _ in
+            Task { await manager.syncOnDemandPreferences() }
+        }
+        .onChange(of: manager.settings.trustedSSIDs) { _, _ in
+            Task { await manager.syncOnDemandPreferences() }
         }
         #endif
     }
@@ -141,6 +157,8 @@ struct ContentView: View {
         switch selection ?? .tunnel {
         case .tunnel:
             TunnelDashboardView(manager: manager)
+        case .onDemand:
+            OnDemandSettingsView(settings: $manager.settings)
         case .proxy:
             ProxyProfilesListView(
                 profiles: $manager.settings.proxyProfiles,

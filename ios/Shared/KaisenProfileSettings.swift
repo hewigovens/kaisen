@@ -168,6 +168,8 @@ struct KaisenProfileSettings: Codable, Equatable {
     var bypassCN: Bool
     var bypassJP: Bool
     var customRules: [StoredRoutingRule]
+    var connectOnDemand: Bool
+    var trustedSSIDs: [String]
 
     private static let tailscaleAuthKeyAccount = "tailscale.authKey"
     private static func proxyPasswordAccount(id: UUID) -> String {
@@ -183,7 +185,9 @@ struct KaisenProfileSettings: Codable, Equatable {
         bypassDomains: [String],
         bypassCN: Bool = false,
         bypassJP: Bool = false,
-        customRules: [StoredRoutingRule] = []
+        customRules: [StoredRoutingRule] = [],
+        connectOnDemand: Bool = false,
+        trustedSSIDs: [String] = []
     ) {
         self.localDevCidr = localDevCidr
         self.portForwards = portForwards
@@ -194,6 +198,8 @@ struct KaisenProfileSettings: Codable, Equatable {
         self.bypassCN = bypassCN
         self.bypassJP = bypassJP
         self.customRules = customRules
+        self.connectOnDemand = connectOnDemand
+        self.trustedSSIDs = trustedSSIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -207,6 +213,8 @@ struct KaisenProfileSettings: Codable, Equatable {
         bypassCN = try c.decodeIfPresent(Bool.self, forKey: .bypassCN) ?? false
         bypassJP = try c.decodeIfPresent(Bool.self, forKey: .bypassJP) ?? false
         customRules = try c.decodeIfPresent([StoredRoutingRule].self, forKey: .customRules) ?? []
+        connectOnDemand = try c.decodeIfPresent(Bool.self, forKey: .connectOnDemand) ?? false
+        trustedSSIDs = try c.decodeIfPresent([String].self, forKey: .trustedSSIDs) ?? []
     }
 
     var activeProxyProfile: StoredProxyProfile? {
@@ -229,6 +237,13 @@ struct KaisenProfileSettings: Codable, Equatable {
         if bypassJP { parts.append("JP") }
         if !customRules.isEmpty { parts.append("\(customRules.count)") }
         return parts.isEmpty ? "Default" : parts.joined(separator: " · ")
+    }
+
+    var onDemandSummaryText: String {
+        guard connectOnDemand else { return "Off" }
+        let ssids = trustedSSIDs.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if ssids.isEmpty { return "On" }
+        return "On · \(ssids.count) Wi-Fi"
     }
 
     static let `default` = KaisenProfileSettings(
@@ -271,13 +286,22 @@ struct KaisenProfileSettings: Codable, Equatable {
     }
 
     static func fromProviderConfiguration(_ config: [String: Any]?) -> KaisenProfileSettings {
+        // Prefer the App Group UserDefaults copy so On Demand restarts pick up edits
+        // made since the last manual connect; fall back to providerConfiguration.
+        let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
+        if let data = defaults.data(forKey: KaisenConstants.settingsKey),
+           var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
+        {
+            decoded.hydrateSecretsFromKeychain()
+            return decoded
+        }
         if let data = config?[KaisenConstants.settingsKey] as? Data,
            var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
         {
             decoded.hydrateSecretsFromKeychain()
             return decoded
         }
-        return load()
+        return .default
     }
 
     private func persistSecretsToKeychain() {
