@@ -122,14 +122,26 @@ struct SettingsRowLabel: View {
     let title: String
     let value: String
 
+    #if os(macOS)
+    private let badgeSize: CGFloat = 20
+    private let cornerRadius: CGFloat = 5
+    private let iconSize: CGFloat = 11
+    private let spacing: CGFloat = 8
+    #else
+    private let badgeSize: CGFloat = 29
+    private let cornerRadius: CGFloat = 7
+    private let iconSize: CGFloat = 14
+    private let spacing: CGFloat = 12
+    #endif
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: spacing) {
             ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(color)
-                    .frame(width: 29, height: 29)
+                    .frame(width: badgeSize, height: badgeSize)
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(.white)
             }
             Text(title)
