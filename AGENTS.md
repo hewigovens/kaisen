@@ -7,7 +7,7 @@ This document describes the architecture, non-negotiable constraints, build/test
 Kaisen (`kaisen`, Japanese 回線) is a pure-Rust mobile VPN unifying:
 - **Localhost loopback bridging** (`crates/local-dev`): `10.7.0.0/24` → `127.0.0.1:<port>` with optional port remapping.
 - **Native Tailscale** (`crates/tailscale-outbound`): pure-Rust `tailscale` crate (`tailscale/tailscale-rs`), gated behind the `native-tailscale` Cargo feature, with Tailnet Lock unsigned-node detection.
-- **HTTP/2 Native Proxy & Chaining** (`crates/proxy-h2`): strict RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`) with N-hop `dialer_proxy` chaining.
+- **HTTP/2 Native Proxy, Chaining & DoH** (`crates/proxy-h2`): strict RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`) with N-hop `dialer_proxy` chaining and optional RFC 8484 DoH (`DohClient`).
 - **Rule Engine & Compact GeoIP** (`crates/vpn-core/src/rules`): ordered `DomainExact`, `DomainSuffix`, `IpCidr`, and `GeoIp` (`KGEO` v1 binary table) rules routing to `Direct`, `Tailnet`, `Proxy`, or `Reject`.
 
 All platforms share the same Rust core (`crates/vpn-core` + `crates/ffi-bridge`).
@@ -39,27 +39,29 @@ All platforms share the same Rust core (`crates/vpn-core` + `crates/ffi-bridge`)
 ## Workspace Layout
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by both Xcode and Gradle.
-- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`), ordered `Router`, `AsyncTun`, and `smoltcp` stack loop + `TunnelStats`.
-- `crates/proxy-h2` — Multiplexed `h2` `CONNECT` pool with `rustls` (`ring` + `webpki-roots`), optional upstream `dialer` chaining, flow-control tuning (2 MB stream / 4 MB connection), and `on_network_changed()` invalidation.
+- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), and `smoltcp` stack loop + `TunnelStats`.
+- `crates/proxy-h2` — Multiplexed `h2` `CONNECT` pool with `rustls` (`ring` + `webpki-roots`), optional upstream `dialer` chaining, RFC 8484 `DohClient`, flow-control tuning (2 MB stream / 4 MB connection), and `on_network_changed()` invalidation.
 - `crates/local-dev` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
-- `crates/ffi-bridge` — UniFFI exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`) + `uniffi-bindgen` binary behind `--features bindgen-cli`.
-- `crates/kaisen-cli` — `kaisen` developer CLI (`probe-proxy`, `probe-tailscale`, `tunnel`).
-- `ios/` — SwiftUI app (`ios/KaisenApp/{App,State,Views/{Tunnel,Settings}}`) + `NEPacketTunnelProvider` (`ios/KaisenPacketTunnel/`, `dev.hewig.kaisen.tunnel`, App Group `group.dev.hewig.kaisen`).
+- `crates/ffi-bridge` — UniFFI exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`) + `start_with_device` for non-fd TUNs + `uniffi-bindgen` binary behind `--features bindgen-cli`.
+- `crates/kaisen-cli` — `kaisen` developer CLI (`probe-proxy`, `probe-doh`, `probe-tailscale`, `tunnel` on macOS `utun` and Windows Wintun).
+- `ios/` — Multiplatform SwiftUI app (iOS + macOS `MenuBarExtra` & `NavigationSplitView` in `ios/KaisenApp/{App,State,Views/{Tunnel,Settings}}`) + `NEPacketTunnelProvider` (`ios/KaisenPacketTunnel/`, `dev.hewig.kaisen.tunnel`, App Group `group.dev.hewig.kaisen` on iOS / `$(TeamIdentifierPrefix)group.dev.hewig.kaisen` on macOS).
 - `android/` — Jetpack Compose app (`android/app/src/main/java/dev/hewig/kaisen/{data,vpn,ui}`) + `KaisenVpnService` (`dev.hewig.kaisen`, Gradle CLI build).
-- `scripts/` — `build-ios.sh`, `build-android.sh`, and `build-geoip.sh`.
+- `scripts/` — `build-ios.sh`, `gen-macos-icon.sh`, `build-android.sh`, and `build-geoip.sh`.
 
 ## Common Commands
 
 ```bash
-# Rust checks & tests
+# Rust checks & tests (macOS + Windows MSVC)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo xwin clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 cargo test --workspace
 cargo test -p kaisen-ffi --features native-tailscale
 
-# iOS XCFramework + Swift bindings
+# iOS + macOS XCFramework, Swift bindings & builds
 ./scripts/build-ios.sh
+xcodebuild -project ios/Kaisen.xcodeproj -target KaisenApp -sdk macosx -arch arm64 -configuration Debug -allowProvisioningUpdates build
 xcodebuild -project ios/Kaisen.xcodeproj -target KaisenApp -sdk iphonesimulator -arch arm64 -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
 # Android .so + Kotlin bindings + Debug / Release APK
