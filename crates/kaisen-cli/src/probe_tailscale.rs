@@ -17,7 +17,7 @@ pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::E
     let target = parse_target(&target_str)?;
 
     let mut cfg = TailscaleConfig::new(state_dir, auth_key);
-    cfg.hostname = Some("kaisen-probe".to_string());
+    cfg.hostname = Some("kaisen-cli".to_string());
     cfg.ephemeral = false;
 
     let outbound = TailscaleOutbound::from_config(cfg);
