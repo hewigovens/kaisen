@@ -29,7 +29,7 @@ struct ContentView: View {
             List(selection: $selection) {
                 Section("Overview") {
                     HStack(spacing: 8) {
-                        sidebarIcon("network.badge.shield.half.filled")
+                        sidebarIcon("network.badge.shield.half.filled", color: .blue)
                         Text("Tunnel")
                         Spacer()
                         Circle()
@@ -38,27 +38,27 @@ struct ContentView: View {
                     }
                     .tag(MacSidebarItem.tunnel)
 
-                    sidebarRow("On Demand", icon: "bolt.shield")
+                    sidebarRow("On Demand", icon: "bolt.shield", color: .mint)
                         .tag(MacSidebarItem.onDemand)
                 }
 
                 Section("Routing") {
-                    sidebarRow("HTTP/2 Proxy", icon: "globe")
+                    sidebarRow("HTTP/2 Proxy", icon: "globe", color: .blue)
                         .tag(MacSidebarItem.proxy)
-                    sidebarRow("Routing Rules", icon: "arrow.triangle.branch")
+                    sidebarRow("Routing Rules", icon: "list.bullet.rectangle", color: .teal)
                         .tag(MacSidebarItem.rules)
-                    sidebarRow("Tailscale", icon: "lock.shield", size: 15.5)
+                    sidebarRow("Tailscale", icon: "point.3.connected.trianglepath.dotted", color: .indigo)
                         .tag(MacSidebarItem.tailscale)
-                    sidebarRow("Localhost", icon: "laptopcomputer", size: 12.5)
+                    sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
                         .tag(MacSidebarItem.localhost)
-                    sidebarRow("Bypass Domains", icon: "checklist", size: 13.5)
+                    sidebarRow("Bypass Domains", icon: "arrow.triangle.branch", color: .green)
                         .tag(MacSidebarItem.bypassDomains)
                 }
 
                 Section("Diagnostics") {
-                    sidebarRow("Traffic Details", icon: "waveform.path.ecg")
+                    sidebarRow("Traffic Details", icon: "waveform.path.ecg", color: .purple)
                         .tag(MacSidebarItem.traffic)
-                    sidebarRow("Debug Logs", icon: "doc.text.magnifyingglass")
+                    sidebarRow("Debug Logs", icon: "terminal", color: .gray)
                         .tag(MacSidebarItem.logs)
                 }
             }
@@ -139,15 +139,20 @@ struct ContentView: View {
     }
 
     #if os(macOS)
-    private func sidebarIcon(_ systemName: String, size: CGFloat = 14) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: size, weight: .medium))
-            .frame(width: 20, alignment: .center)
+    private func sidebarIcon(_ systemName: String, color: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(color)
+                .frame(width: 20, height: 20)
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+        }
     }
 
-    private func sidebarRow(_ title: String, icon: String, size: CGFloat = 14) -> some View {
+    private func sidebarRow(_ title: String, icon: String, color: Color) -> some View {
         HStack(spacing: 8) {
-            sidebarIcon(icon, size: size)
+            sidebarIcon(icon, color: color)
             Text(title)
         }
     }
