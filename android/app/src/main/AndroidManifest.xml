@@ -17,5 +17,12 @@
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
         </service>
+        <receiver android:name=".widget.KaisenWidgetProvider" android:exported="true" android:label="Kaisen">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.hewig.kaisen.WIDGET_TOGGLE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/kaisen_widget_info" />
+        </receiver>
     </application>
 </manifest>

@@ -56,6 +56,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
         host.isEmpty ? "Not configured" : "\(host):\(port)"
     }
 
+    #if !KAISEN_WIDGET
     func toFfiProfile(nameByID: [UUID: String]) -> ProxyProfile {
         let trimmedDoh = dohURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return ProxyProfile(
@@ -69,6 +70,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
             dohUrl: trimmedDoh.isEmpty ? nil : trimmedDoh
         )
     }
+    #endif
 
     static func empty() -> StoredProxyProfile {
         StoredProxyProfile(

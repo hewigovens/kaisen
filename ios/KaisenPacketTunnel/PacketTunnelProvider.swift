@@ -6,6 +6,7 @@ import NetworkExtension
 import UIKit
 #endif
 import os.log
+import WidgetKit
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let logger = Logger(subsystem: KaisenConstants.tunnelBundleID, category: "PacketTunnel")
@@ -47,6 +48,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.engine = engine
                 self.startPathMonitor()
                 self.logger.info("KaisenEngine started on utun fd=\(tunFd)")
+                WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
                 completionHandler(nil)
             } catch {
                 self.logger.error("Failed to start KaisenEngine: \(error.localizedDescription)")
@@ -66,6 +68,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         pathMonitor = nil
         engine?.stop()
         engine = nil
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         completionHandler()
     }
 

@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import dev.hewig.kaisen.MainActivity
 import dev.hewig.kaisen.R
 import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.widget.KaisenWidgetProvider
 import java.net.InetAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,7 @@ class KaisenVpnService : VpnService() {
         if (engine != null) {
             if (status.value.alwaysOn != alwaysOn) {
                 status.value = status.value.copy(alwaysOn = alwaysOn)
+                KaisenWidgetProvider.updateAll(this)
             }
             return if (alwaysOn) START_STICKY else START_NOT_STICKY
         }
@@ -114,6 +116,7 @@ class KaisenVpnService : VpnService() {
             connectivity.registerDefaultNetworkCallback(network, handler)
             monitoring = true
             status.value = TunnelState(active = settings, alwaysOn = alwaysOn)
+            KaisenWidgetProvider.updateAll(this)
             poll.run()
             return if (alwaysOn) START_STICKY else START_NOT_STICKY
         } catch (error: Exception) {
@@ -137,6 +140,7 @@ class KaisenVpnService : VpnService() {
         engine?.let { it.stop(); it.close() }
         engine = null
         status.value = TunnelState(error = error)
+        KaisenWidgetProvider.updateAll(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 

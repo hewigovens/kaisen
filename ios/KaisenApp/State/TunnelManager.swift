@@ -1,6 +1,7 @@
 import Foundation
 import NetworkExtension
 import Observation
+import WidgetKit
 
 @MainActor
 @Observable
@@ -24,6 +25,7 @@ final class TunnelManager {
             Task { @MainActor [weak self] in
                 self?.status = connection.status
                 self?.updateStatsPolling()
+                WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
             }
         }
         Task {
@@ -72,6 +74,7 @@ final class TunnelManager {
 
     func saveSettings() {
         settings.save()
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
     func toggleConnection() async {
@@ -107,6 +110,7 @@ final class TunnelManager {
             try mgr.connection.startVPNTunnel()
             status = mgr.connection.status
             updateStatsPolling()
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         } catch {
             lastError = error.localizedDescription
         }
@@ -120,6 +124,7 @@ final class TunnelManager {
         }
         manager?.connection.stopVPNTunnel()
         stats = .zero
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
     /// Push On Demand rule changes to the saved VPN profile without starting the tunnel.

@@ -26,7 +26,8 @@
       "projectRoot": "",
       "targets": [
         "A00000000000000000000100",
-        "A00000000000000000000200"
+        "A00000000000000000000200",
+        "A00000000000000000000300"
       ]
     },
     "A00000000000000000000002": {
@@ -91,6 +92,7 @@
         "A00000000000000000000013",
         "A00000000000000000000014",
         "A00000000000000000000016",
+        "A00000000000000000000017",
         "A00000000000000000000015"
       ],
       "sourceTree": "<group>"
@@ -202,7 +204,8 @@
       "isa": "PBXGroup",
       "children": [
         "P00000000000000000000001",
-        "P00000000000000000000002"
+        "P00000000000000000000002",
+        "P00000000000000000000003"
       ],
       "name": "Products",
       "sourceTree": "<group>"
@@ -511,7 +514,8 @@
       ],
       "buildRules": [],
       "dependencies": [
-        "A00000000000000000000107"
+        "A00000000000000000000107",
+        "A00000000000000000000307"
       ],
       "name": "KaisenApp",
       "productName": "KaisenApp",
@@ -626,7 +630,8 @@
       "dstPath": "",
       "dstSubfolderSpec": "13",
       "files": [
-        "B00000000000000000000005"
+        "B00000000000000000000005",
+        "B00000000000000000000036"
       ],
       "name": "Embed Foundation Extensions",
       "runOnlyForDeploymentPostprocessing": "0"
@@ -771,6 +776,182 @@
     "B00000000000000000000031": {
       "isa": "PBXBuildFile",
       "fileRef": "F00000000000000000000031"
+    },
+    "A00000000000000000000017": {
+      "isa": "PBXGroup",
+      "children": [
+        "F00000000000000000000032",
+        "F00000000000000000000033",
+        "F00000000000000000000034",
+        "F00000000000000000000035"
+      ],
+      "path": "KaisenWidget",
+      "sourceTree": "<group>"
+    },
+    "F00000000000000000000032": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenWidget.swift",
+      "sourceTree": "<group>"
+    },
+    "F00000000000000000000033": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "text.plist.xml",
+      "path": "Info.plist",
+      "sourceTree": "<group>"
+    },
+    "F00000000000000000000034": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "text.plist.entitlements",
+      "path": "KaisenWidget.entitlements",
+      "sourceTree": "<group>"
+    },
+    "F00000000000000000000035": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "text.plist.entitlements",
+      "path": "KaisenWidget-macOS.entitlements",
+      "sourceTree": "<group>"
+    },
+    "P00000000000000000000003": {
+      "isa": "PBXFileReference",
+      "explicitFileType": "wrapper.app-extension",
+      "includeInIndex": "0",
+      "path": "KaisenWidget.appex",
+      "sourceTree": "BUILT_PRODUCTS_DIR"
+    },
+    "B00000000000000000000032": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000032"
+    },
+    "B00000000000000000000033": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000009"
+    },
+    "B00000000000000000000034": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000013"
+    },
+    "B00000000000000000000035": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000014"
+    },
+    "B00000000000000000000036": {
+      "isa": "PBXBuildFile",
+      "fileRef": "P00000000000000000000003",
+      "settings": {
+        "ATTRIBUTES": [
+          "RemoveHeadersOnCopy"
+        ]
+      }
+    },
+    "A00000000000000000000300": {
+      "isa": "PBXNativeTarget",
+      "buildConfigurationList": "A00000000000000000000301",
+      "buildPhases": [
+        "A00000000000000000000304",
+        "A00000000000000000000305",
+        "A00000000000000000000306"
+      ],
+      "buildRules": [],
+      "dependencies": [],
+      "name": "KaisenWidget",
+      "productName": "KaisenWidget",
+      "productReference": "P00000000000000000000003",
+      "productType": "com.apple.product-type.app-extension"
+    },
+    "A00000000000000000000301": {
+      "isa": "XCConfigurationList",
+      "buildConfigurations": [
+        "A00000000000000000000302",
+        "A00000000000000000000303"
+      ],
+      "defaultConfigurationIsVisible": "0",
+      "defaultConfigurationName": "Release"
+    },
+    "A00000000000000000000302": {
+      "isa": "XCBuildConfiguration",
+      "buildSettings": {
+        "APPLICATION_EXTENSION_API_ONLY": "YES",
+        "CODE_SIGN_ENTITLEMENTS": "KaisenWidget/KaisenWidget.entitlements",
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "KaisenWidget/KaisenWidget-macOS.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "DEVELOPMENT_TEAM": "V28VJH6B6S",
+        "GENERATE_INFOPLIST_FILE": "NO",
+        "INFOPLIST_FILE": "KaisenWidget/Info.plist",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@executable_path/../../Frameworks",
+          "@executable_path/../Frameworks",
+          "@executable_path/../../../../Frameworks"
+        ],
+        "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen.widget",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SKIP_INSTALL": "YES",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) KAISEN_WIDGET"
+      },
+      "name": "Debug"
+    },
+    "A00000000000000000000303": {
+      "isa": "XCBuildConfiguration",
+      "buildSettings": {
+        "APPLICATION_EXTENSION_API_ONLY": "YES",
+        "CODE_SIGN_ENTITLEMENTS": "KaisenWidget/KaisenWidget.entitlements",
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "KaisenWidget/KaisenWidget-macOS.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "DEVELOPMENT_TEAM": "V28VJH6B6S",
+        "GENERATE_INFOPLIST_FILE": "NO",
+        "INFOPLIST_FILE": "KaisenWidget/Info.plist",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@executable_path/../../Frameworks",
+          "@executable_path/../Frameworks",
+          "@executable_path/../../../../Frameworks"
+        ],
+        "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen.widget",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SKIP_INSTALL": "YES",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) KAISEN_WIDGET"
+      },
+      "name": "Release"
+    },
+    "A00000000000000000000304": {
+      "isa": "PBXSourcesBuildPhase",
+      "buildActionMask": "2147483647",
+      "files": [
+        "B00000000000000000000032",
+        "B00000000000000000000033",
+        "B00000000000000000000034",
+        "B00000000000000000000035"
+      ],
+      "runOnlyForDeploymentPostprocessing": "0"
+    },
+    "A00000000000000000000305": {
+      "isa": "PBXFrameworksBuildPhase",
+      "buildActionMask": "2147483647",
+      "files": [],
+      "runOnlyForDeploymentPostprocessing": "0"
+    },
+    "A00000000000000000000306": {
+      "isa": "PBXResourcesBuildPhase",
+      "buildActionMask": "2147483647",
+      "files": [],
+      "runOnlyForDeploymentPostprocessing": "0"
+    },
+    "A00000000000000000000307": {
+      "isa": "PBXTargetDependency",
+      "target": "A00000000000000000000300",
+      "targetProxy": "A00000000000000000000308"
+    },
+    "A00000000000000000000308": {
+      "isa": "PBXContainerItemProxy",
+      "containerPortal": "A00000000000000000000001",
+      "proxyType": "1",
+      "remoteGlobalIDString": "A00000000000000000000300",
+      "remoteInfo": "KaisenWidget"
     }
   },
   "rootObject": "A00000000000000000000001"

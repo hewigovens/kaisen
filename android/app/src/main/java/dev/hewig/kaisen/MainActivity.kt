@@ -27,8 +27,12 @@ import dev.hewig.kaisen.ui.SettingsTab
 import dev.hewig.kaisen.ui.TrafficDetailsScreen
 import dev.hewig.kaisen.ui.TunnelTab
 import dev.hewig.kaisen.vpn.KaisenVpnService
+import dev.hewig.kaisen.widget.KaisenWidgetProvider
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_CONNECT = "dev.hewig.kaisen.EXTRA_CONNECT"
+    }
     private var permissionMessage by mutableStateOf<String?>(null)
     private val serviceIntent get() = Intent(this, KaisenVpnService::class.java)
 
@@ -49,6 +53,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(EXTRA_CONNECT, false) == true && KaisenVpnService.state.value.active == null) {
+            intent.removeExtra(EXTRA_CONNECT)
+            val request = VpnService.prepare(this)
+            if (request == null) startTunnel() else consent.launch(request)
+        }
         setContent {
             val state by KaisenVpnService.state.collectAsState()
             var settings by remember { mutableStateOf(Settings.load(this)) }
@@ -107,6 +116,7 @@ class MainActivity : ComponentActivity() {
                                         ) {
                                             it.save(this@MainActivity)
                                             settings = it
+                                            KaisenWidgetProvider.updateAll(this@MainActivity)
                                         }
                                     }
                                 }
