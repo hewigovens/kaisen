@@ -48,8 +48,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.engine = engine
                 self.startPathMonitor()
                 self.logger.info("KaisenEngine started on utun fd=\(tunFd)")
-                WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
                 completionHandler(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+                }
             } catch {
                 self.logger.error("Failed to start KaisenEngine: \(error.localizedDescription)")
                 self.persistLogsSnapshot(extraLine: "PacketTunnel start failed: \(error.localizedDescription)")
@@ -68,8 +70,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         pathMonitor = nil
         engine?.stop()
         engine = nil
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         completionHandler()
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {

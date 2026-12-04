@@ -22,7 +22,9 @@ struct ToggleTunnelIntent: AppIntent {
         let status = mgr.connection.status
         let isActive = status == .connected || status == .connecting || status == .reasserting
 
+        let targetConnected: Bool
         if isActive {
+            targetConnected = false
             if mgr.isOnDemandEnabled {
                 mgr.isOnDemandEnabled = false
                 try? await mgr.saveToPreferences()
@@ -30,6 +32,7 @@ struct ToggleTunnelIntent: AppIntent {
             }
             mgr.connection.stopVPNTunnel()
         } else {
+            targetConnected = true
             let settings = KaisenProfileSettings.load()
             mgr.isEnabled = true
             mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
@@ -37,6 +40,19 @@ struct ToggleTunnelIntent: AppIntent {
             try? await mgr.saveToPreferences()
             try? await mgr.loadFromPreferences()
             try? mgr.connection.startVPNTunnel()
+        }
+
+        // Wait briefly for NEVPNStatus to settle so WidgetKit renders the final state
+        // instead of getting stuck on "Connecting" or "Disconnecting".
+        for _ in 0..<20 {
+            let current = mgr.connection.status
+            if targetConnected && (current == .connected || current == .disconnected) {
+                break
+            }
+            if !targetConnected && current == .disconnected {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
 
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
@@ -127,8 +143,13 @@ struct KaisenTimelineProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<KaisenWidgetEntry>) -> Void) {
         Task {
             let entry = await loadCurrentEntry()
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: .now)
-                ?? .now.addingTimeInterval(900)
+            let nextRefresh: Date
+            if entry.isTransitioning {
+                nextRefresh = .now.addingTimeInterval(3)
+            } else {
+                nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: .now)
+                    ?? .now.addingTimeInterval(900)
+            }
             completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
         }
     }
@@ -168,29 +189,25 @@ struct KaisenWidgetView: View {
 
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Image(systemName: "network.badge.shield.half.filled")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(entry.isConnected ? .green : .accentColor)
-                Spacer()
-                Circle()
-                    .fill(entry.statusColor)
-                    .frame(width: 8, height: 8)
+                Text("Kaisen")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 0)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Kaisen")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(entry.statusColor)
+                    .frame(width: 8, height: 8)
                 Text(entry.statusLabel)
                     .font(.headline)
                     .lineLimit(1)
-                Text(entry.proxySummary)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
 
             toggleControl
@@ -240,22 +257,28 @@ struct KaisenWidgetView: View {
     private var toggleControl: some View {
         if entry.isConfigured {
             Button(intent: ToggleTunnelIntent()) {
-                Text(entry.isActive ? "Disconnect" : "Connect")
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(
-                        Capsule()
-                            .fill(entry.isActive ? Color.secondary.opacity(0.2) : Color.accentColor)
-                    )
-                    .foregroundStyle(entry.isActive ? Color.primary : Color.white)
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(entry.isActive ? "Disconnect" : "Connect")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .background(
+                    Capsule()
+                        .fill(entry.isActive ? Color.secondary.opacity(0.2) : Color.accentColor)
+                )
+                .foregroundStyle(entry.isActive ? Color.primary : Color.white)
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
         } else {
             Text("Open to Set Up")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Color.secondary.opacity(0.15)))
         }
