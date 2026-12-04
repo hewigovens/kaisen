@@ -94,15 +94,6 @@ struct KaisenWidgetEntry: TimelineEntry {
         }
     }
 
-    var statusColor: Color {
-        if hasError { return .red }
-        switch status {
-        case .connected: return .green
-        case .connecting, .reasserting: return .orange
-        default: return .secondary
-        }
-    }
-
     static let placeholder = KaisenWidgetEntry(
         date: .now,
         status: .connected,
@@ -227,23 +218,15 @@ struct KaisenWidgetView: View {
 
     @ViewBuilder
     private func powerControl(diameter: CGFloat, iconSize: CGFloat) -> some View {
-        let circleFill: Color = {
-            if entry.isConnected { return .green }
-            if entry.isTransitioning { return .orange }
-            if entry.hasError { return Color.red.opacity(0.18) }
-            return Color.secondary.opacity(0.16)
-        }()
-        let iconColor: Color = {
-            if entry.isConnected || entry.isTransitioning { return .white }
-            if entry.hasError { return .red }
-            return .primary
-        }()
-        let labelColor: Color = {
-            if entry.isConnected { return .green }
-            if entry.isTransitioning { return .orange }
-            if entry.hasError { return .red }
-            return .secondary
-        }()
+        let (circleFill, iconColor, labelColor): (Color, Color, Color) = if entry.isConnected {
+            (.green, .white, .green)
+        } else if entry.isTransitioning {
+            (.orange, .white, .orange)
+        } else if entry.hasError {
+            (Color.red.opacity(0.18), .red, .red)
+        } else {
+            (Color.secondary.opacity(0.16), .primary, .secondary)
+        }
 
         let controlContent = VStack(spacing: 8) {
             ZStack {

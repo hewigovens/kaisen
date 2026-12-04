@@ -53,12 +53,8 @@ impl TailscaleOutbound {
             ts_control::set_custom_tcp_dialer(Some(Arc::new(move |host, port| {
                 let out = Arc::clone(&ctrl_out);
                 Box::pin(async move {
-                    let target = match host.parse::<IpAddr>() {
-                        Ok(ip) => TargetAddr::Ip(SocketAddr::new(ip, port)),
-                        Err(_) => TargetAddr::Domain(host, port),
-                    };
-                    let stream = out.dial_tcp(target).await?;
-                    Ok(Box::new(stream) as Box<dyn ts_control::AsyncStream>)
+                    Ok(Box::new(dial_via_outbound(&out, host, port).await?)
+                        as Box<dyn ts_control::AsyncStream>)
                 })
             })));
 
@@ -66,12 +62,8 @@ impl TailscaleOutbound {
             ts_derp::dial::set_custom_tcp_dialer(Some(Arc::new(move |host, port| {
                 let out = Arc::clone(&derp_out);
                 Box::pin(async move {
-                    let target = match host.parse::<IpAddr>() {
-                        Ok(ip) => TargetAddr::Ip(SocketAddr::new(ip, port)),
-                        Err(_) => TargetAddr::Domain(host, port),
-                    };
-                    let stream = out.dial_tcp(target).await?;
-                    Ok(Box::new(stream) as Box<dyn ts_derp::dial::AsyncStream>)
+                    Ok(Box::new(dial_via_outbound(&out, host, port).await?)
+                        as Box<dyn ts_derp::dial::AsyncStream>)
                 })
             })));
         } else {
@@ -219,6 +211,18 @@ impl TailscaleOutbound {
             }
         }
     }
+}
+
+async fn dial_via_outbound(
+    outbound: &Arc<dyn Outbound>,
+    host: String,
+    port: u16,
+) -> io::Result<Box<dyn AsyncReadWrite>> {
+    let target = match host.parse::<IpAddr>() {
+        Ok(ip) => TargetAddr::Ip(SocketAddr::new(ip, port)),
+        Err(_) => TargetAddr::Domain(host, port),
+    };
+    outbound.dial_tcp(target).await
 }
 
 fn pick_node_ip(node: &tailscale::NodeInfo) -> Option<IpAddr> {

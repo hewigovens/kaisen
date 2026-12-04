@@ -24,8 +24,9 @@ struct ContentView: View {
     #endif
 
     var body: some View {
-        #if os(macOS)
-        NavigationSplitView {
+        Group {
+            #if os(macOS)
+            NavigationSplitView {
             List(selection: $selection) {
                 Section("Overview") {
                     HStack(spacing: 8) {
@@ -103,15 +104,6 @@ struct ContentView: View {
         }
         .toggleStyle(.switch)
         .background(MacWindowPolishView())
-        .onChange(of: manager.settings) { _, _ in
-            manager.saveSettings()
-        }
-        .onChange(of: manager.settings.connectOnDemand) { _, _ in
-            Task { await manager.syncOnDemandPreferences() }
-        }
-        .onChange(of: manager.settings.trustedSSIDs) { _, _ in
-            Task { await manager.syncOnDemandPreferences() }
-        }
         #else
         TabView(selection: $selectedTab) {
             TunnelDashboardView(manager: manager)
@@ -126,6 +118,8 @@ struct ContentView: View {
                 }
                 .tag(1)
         }
+        #endif
+        }
         .onChange(of: manager.settings) { _, _ in
             manager.saveSettings()
         }
@@ -135,7 +129,6 @@ struct ContentView: View {
         .onChange(of: manager.settings.trustedSSIDs) { _, _ in
             Task { await manager.syncOnDemandPreferences() }
         }
-        #endif
     }
 
     #if os(macOS)

@@ -50,15 +50,17 @@ pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
     }
 }
 
-const LOCAL_DEV_DEVICE_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
-const LOCAL_DEV_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
+const LOCAL_DEV_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
+const LOCAL_DEV_TUNNEL_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
+const TUNNEL_PRIMARY_IP: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 1);
 
-/// Fast-path L3 reflector for LocalDevVPN parity (`10.7.0.1 <-> 10.7.0.2`).
+/// Fast-path L3 reflector for LocalDevVPN parity (`{198.18.0.1, 10.7.0.2} <-> 10.7.0.1`).
 ///
 /// Swapping source and destination IPv4 addresses preserves 1's-complement
 /// checksums for both the IPv4 header and any TCP/UDP/QUIC/ICMP payload,
-/// allowing iOS SideStore / StikDebug / CoreDevice RSD traffic to loop back
-/// through the `utun` interface as a real peer without `smoltcp` overhead.
+/// allowing iOS SideStore / AltStore / StikDebug / CoreDevice RSD traffic to
+/// loop back through the `utun` interface as a real peer (`10.7.0.1`) instead
+/// of `127.0.0.1` (which iOS `lockdownd` rejects with early EOF).
 pub fn try_reflect_local_dev_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     if pkt.first()? >> 4 != 4 {
         return None;
@@ -66,9 +68,10 @@ pub fn try_reflect_local_dev_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     let ip = Ipv4Packet::new_checked(pkt).ok()?;
     let src = ip.src_addr();
     let dst = ip.dst_addr();
-    let is_pair = (src == LOCAL_DEV_DEVICE_IP && dst == LOCAL_DEV_PEER_IP)
-        || (src == LOCAL_DEV_PEER_IP && dst == LOCAL_DEV_DEVICE_IP);
-    if !is_pair {
+    let is_local_dev_pair = (dst == LOCAL_DEV_PEER_IP
+        && (src == TUNNEL_PRIMARY_IP || src == LOCAL_DEV_TUNNEL_IP))
+        || (src == LOCAL_DEV_PEER_IP && (dst == TUNNEL_PRIMARY_IP || dst == LOCAL_DEV_TUNNEL_IP));
+    if !is_local_dev_pair {
         return None;
     }
 
@@ -271,32 +274,29 @@ mod tests {
 
     #[test]
     fn test_local_dev_l3_packet_reflection() {
-        let raw = build_ipv4_udp_packet(
-            LOCAL_DEV_DEVICE_IP,
-            51000,
-            LOCAL_DEV_PEER_IP,
-            62078,
-            b"rsd-quic-hello",
-        );
+        for local_src in [TUNNEL_PRIMARY_IP, LOCAL_DEV_TUNNEL_IP] {
+            let raw =
+                build_ipv4_udp_packet(local_src, 51000, LOCAL_DEV_PEER_IP, 62078, b"rsd-quic");
 
-        let reflected = try_reflect_local_dev_packet(&raw).expect("expected reflection");
-        let ip = Ipv4Packet::new_checked(&reflected).unwrap();
-        assert!(ip.verify_checksum());
-        assert_eq!(ip.src_addr(), LOCAL_DEV_PEER_IP);
-        assert_eq!(ip.dst_addr(), LOCAL_DEV_DEVICE_IP);
+            let reflected = try_reflect_local_dev_packet(&raw).expect("expected reflection");
+            let ip = Ipv4Packet::new_checked(&reflected).unwrap();
+            assert!(ip.verify_checksum());
+            assert_eq!(ip.src_addr(), LOCAL_DEV_PEER_IP);
+            assert_eq!(ip.dst_addr(), local_src);
 
-        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
-        assert!(udp.verify_checksum(
-            &IpAddress::Ipv4(ip.src_addr()),
-            &IpAddress::Ipv4(ip.dst_addr()),
-        ));
-        assert_eq!(udp.src_port(), 51000);
-        assert_eq!(udp.dst_port(), 62078);
-        assert_eq!(udp.payload(), b"rsd-quic-hello");
+            let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+            assert!(udp.verify_checksum(
+                &IpAddress::Ipv4(ip.src_addr()),
+                &IpAddress::Ipv4(ip.dst_addr()),
+            ));
+            assert_eq!(udp.src_port(), 51000);
+            assert_eq!(udp.dst_port(), 62078);
+            assert_eq!(udp.payload(), b"rsd-quic");
+        }
 
         // Non-pair 10.7.0.x traffic must NOT be reflected (handled by LocalDevOutbound).
         let other = build_ipv4_udp_packet(
-            Ipv4Addr::new(198, 18, 0, 1),
+            TUNNEL_PRIMARY_IP,
             51000,
             Ipv4Addr::new(10, 7, 0, 3),
             8080,
