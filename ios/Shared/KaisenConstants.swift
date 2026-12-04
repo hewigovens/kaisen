@@ -14,5 +14,6 @@ enum KaisenConstants {
     static let virtualDNSAddress = "198.18.0.2"
     static let tunnelIPv4Address = "198.18.0.1"
     static let tunnelIPv4SubnetMask = "255.254.0.0"
+    static let localDevTunnelAddress = "10.7.0.2"
     static let localDevPeerAddress = "10.7.0.1"
 }
