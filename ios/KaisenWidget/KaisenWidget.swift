@@ -42,17 +42,24 @@ struct ToggleTunnelIntent: AppIntent {
             try? mgr.connection.startVPNTunnel()
         }
 
-        // Wait briefly for NEVPNStatus to settle so WidgetKit renders the final state
-        // instead of getting stuck on "Connecting" or "Disconnecting".
-        for _ in 0..<20 {
-            let current = mgr.connection.status
-            if targetConnected && (current == .connected || current == .disconnected) {
-                break
-            }
-            if !targetConnected && current == .disconnected {
-                break
-            }
+        // Wait briefly for NEVPNStatus to settle so WidgetKit's post-intent reload
+        // renders the final state instead of getting stuck on "Connecting"/"Disconnecting".
+        var sawConnecting = false
+        for _ in 0..<30 {
             try? await Task.sleep(nanoseconds: 150_000_000)
+            let current = mgr.connection.status
+            if targetConnected {
+                if current == .connected {
+                    break
+                }
+                if current == .connecting || current == .reasserting {
+                    sawConnecting = true
+                } else if sawConnecting && current == .disconnected {
+                    break
+                }
+            } else if current == .disconnected {
+                break
+            }
         }
 
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
