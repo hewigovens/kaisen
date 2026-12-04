@@ -195,62 +195,24 @@ struct KaisenWidgetView: View {
     }
 
     private var smallView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "network.badge.shield.half.filled")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(entry.isConnected ? .green : .accentColor)
-                Text("Kaisen")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(entry.statusColor)
-                    .frame(width: 8, height: 8)
-                Text(entry.statusLabel)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-
-            Spacer(minLength: 0)
-
-            toggleControl
+        VStack(spacing: 0) {
+            headerRow(title: "Kaisen")
+            Spacer(minLength: 4)
+            powerControl(diameter: 58, iconSize: 24)
+            Spacer(minLength: 2)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var mediumView: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "network.badge.shield.half.filled")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(entry.isConnected ? .green : .accentColor)
-                    Text("Kaisen 回線")
-                        .font(.subheadline.weight(.semibold))
-                }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(entry.statusColor)
-                        .frame(width: 8, height: 8)
-                    Text(entry.statusLabel)
-                        .font(.headline)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-
-                toggleControl
+        HStack(spacing: 14) {
+            VStack(spacing: 0) {
+                headerRow(title: "Kaisen 回線")
+                Spacer(minLength: 4)
+                powerControl(diameter: 56, iconSize: 22)
+                Spacer(minLength: 2)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
 
@@ -264,34 +226,57 @@ struct KaisenWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
+    private func headerRow(title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "network.badge.shield.half.filled")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(entry.isConnected ? .green : .secondary)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+    }
+
     @ViewBuilder
-    private var toggleControl: some View {
+    private func powerControl(diameter: CGFloat, iconSize: CGFloat) -> some View {
+        let circleFill: Color = {
+            if entry.isConnected { return .green }
+            if entry.isTransitioning { return .orange }
+            return Color.secondary.opacity(0.16)
+        }()
+        let iconColor: Color = (entry.isConnected || entry.isTransitioning) ? .white : .primary
+        let labelColor: Color = {
+            if entry.isConnected { return .green }
+            if entry.isTransitioning { return .orange }
+            return .secondary
+        }()
+
+        let controlContent = VStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .fill(circleFill)
+                    .frame(width: diameter, height: diameter)
+                Image(systemName: "power")
+                    .font(.system(size: iconSize, weight: .bold))
+                    .foregroundStyle(iconColor)
+            }
+            Text(entry.isConfigured ? entry.statusLabel : "Open to Set Up")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(labelColor)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+
         if entry.isConfigured {
             Button(intent: ToggleTunnelIntent()) {
-                HStack {
-                    Spacer(minLength: 0)
-                    Text(entry.isActive ? "Disconnect" : "Connect")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .background(
-                    Capsule()
-                        .fill(entry.isActive ? Color.secondary.opacity(0.2) : Color.accentColor)
-                )
-                .foregroundStyle(entry.isActive ? Color.primary : Color.white)
+                controlContent
             }
             .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .center)
         } else {
-            Text("Open to Set Up")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+            controlContent
         }
     }
 
