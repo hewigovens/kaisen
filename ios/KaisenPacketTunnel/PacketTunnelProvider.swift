@@ -167,8 +167,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         tunnelSettings.mtu = 1500
 
         let ipv4 = NEIPv4Settings(
-            addresses: [KaisenConstants.tunnelIPv4Address],
-            subnetMasks: [KaisenConstants.tunnelIPv4SubnetMask]
+            addresses: [KaisenConstants.tunnelIPv4Address, KaisenConstants.localDevPeerAddress],
+            subnetMasks: [KaisenConstants.tunnelIPv4SubnetMask, "255.255.255.0"]
         )
         ipv4.includedRoutes = [
             NEIPv4Route.default(),

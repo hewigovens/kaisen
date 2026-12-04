@@ -57,18 +57,16 @@ final class TunnelManager {
     }
 
     func loadManager() async {
+        lastError = TunnelControl.loadLastError()
         do {
-            let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-            if let existing = managers.first(where: {
-                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
-                    == KaisenConstants.tunnelBundleID
-            }) {
+            if let existing = try await TunnelControl.loadManager() {
                 manager = existing
                 status = existing.connection.status
                 updateStatsPolling()
             }
         } catch {
             lastError = error.localizedDescription
+            TunnelControl.saveLastError(lastError)
         }
     }
 
@@ -87,75 +85,48 @@ final class TunnelManager {
 
     func connect() async {
         lastError = nil
+        TunnelControl.saveLastError(nil)
         settings.save()
 
         do {
             let mgr = manager ?? NETunnelProviderManager()
-            let proto = NETunnelProviderProtocol()
-            proto.providerBundleIdentifier = KaisenConstants.tunnelBundleID
-            proto.serverAddress = settings.activeProxyProfile?.host
-                ?? KaisenConstants.localDevPeerAddress
-            proto.providerConfiguration = settings.toProviderConfiguration()
-
-            mgr.protocolConfiguration = proto
-            mgr.localizedDescription = "Kaisen (回線)"
-            mgr.isEnabled = true
-            mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
-            mgr.isOnDemandEnabled = settings.connectOnDemand
-
-            try await mgr.saveToPreferences()
-            try await mgr.loadFromPreferences()
+            try await TunnelControl.start(manager: mgr, settings: settings, updateProtocol: true)
             manager = mgr
-
-            try mgr.connection.startVPNTunnel()
             status = mgr.connection.status
             updateStatsPolling()
-            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         } catch {
             lastError = error.localizedDescription
+            TunnelControl.saveLastError(lastError)
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         }
     }
 
     func disconnect() async {
-        if let mgr = manager, mgr.isOnDemandEnabled {
-            mgr.isOnDemandEnabled = false
-            try? await mgr.saveToPreferences()
-            try? await mgr.loadFromPreferences()
+        lastError = nil
+        guard let mgr = manager else { return }
+        do {
+            try await TunnelControl.stop(manager: mgr)
+            stats = .zero
+        } catch {
+            lastError = error.localizedDescription
+            TunnelControl.saveLastError(lastError)
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         }
-        manager?.connection.stopVPNTunnel()
-        stats = .zero
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
     /// Push On Demand rule changes to the saved VPN profile without starting the tunnel.
     func syncOnDemandPreferences() async {
         settings.save()
         guard let mgr = manager else { return }
-        mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
+        mgr.onDemandRules = TunnelControl.buildOnDemandRules(for: settings)
         mgr.isOnDemandEnabled = settings.connectOnDemand
         do {
             try await mgr.saveToPreferences()
             try await mgr.loadFromPreferences()
         } catch {
             lastError = error.localizedDescription
+            TunnelControl.saveLastError(lastError)
         }
-    }
-
-    private static func buildOnDemandRules(for settings: KaisenProfileSettings) -> [NEOnDemandRule] {
-        var rules: [NEOnDemandRule] = []
-        let ssids = settings.trustedSSIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        if !ssids.isEmpty {
-            let disconnectRule = NEOnDemandRuleDisconnect()
-            disconnectRule.interfaceTypeMatch = .wiFi
-            disconnectRule.ssidMatch = ssids
-            rules.append(disconnectRule)
-        }
-        let connectRule = NEOnDemandRuleConnect()
-        connectRule.interfaceTypeMatch = .any
-        rules.append(connectRule)
-        return rules
     }
 
     func fetchTrafficDetails() async -> TrafficDetailsPayload {

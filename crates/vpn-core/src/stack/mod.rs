@@ -2,7 +2,9 @@ mod device;
 mod packet;
 mod stats;
 
-pub use packet::{try_handle_dns_udp_packet, try_handle_dns_udp_packet_with_domain};
+pub use packet::{
+    try_handle_dns_udp_packet, try_handle_dns_udp_packet_with_domain, try_reflect_local_dev_packet,
+};
 pub use stats::{ConnectionRecord, DnsQueryRecord, TunnelStats, TunnelStatsSnapshot};
 
 use crate::dns::{is_fake_ip, DnsDispatcher};
@@ -121,6 +123,11 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
                         stats.record_dns_query(d);
                     }
                     device.tx_queue.push_back(dns_reply_pkt);
+                    continue;
+                }
+
+                if let Some(reflected) = try_reflect_local_dev_packet(&pkt) {
+                    device.tx_queue.push_back(reflected);
                     continue;
                 }
 

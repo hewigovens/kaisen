@@ -50,6 +50,35 @@ pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
     }
 }
 
+const LOCAL_DEV_DEVICE_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
+const LOCAL_DEV_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
+
+/// Fast-path L3 reflector for LocalDevVPN parity (`10.7.0.1 <-> 10.7.0.2`).
+///
+/// Swapping source and destination IPv4 addresses preserves 1's-complement
+/// checksums for both the IPv4 header and any TCP/UDP/QUIC/ICMP payload,
+/// allowing iOS SideStore / StikDebug / CoreDevice RSD traffic to loop back
+/// through the `utun` interface as a real peer without `smoltcp` overhead.
+pub fn try_reflect_local_dev_packet(pkt: &[u8]) -> Option<Vec<u8>> {
+    if pkt.first()? >> 4 != 4 {
+        return None;
+    }
+    let ip = Ipv4Packet::new_checked(pkt).ok()?;
+    let src = ip.src_addr();
+    let dst = ip.dst_addr();
+    let is_pair = (src == LOCAL_DEV_DEVICE_IP && dst == LOCAL_DEV_PEER_IP)
+        || (src == LOCAL_DEV_PEER_IP && dst == LOCAL_DEV_DEVICE_IP);
+    if !is_pair {
+        return None;
+    }
+
+    let mut reflected = pkt.to_vec();
+    let mut out = Ipv4Packet::new_unchecked(&mut reflected);
+    out.set_src_addr(dst);
+    out.set_dst_addr(src);
+    Some(reflected)
+}
+
 /// Intercept UDP/53 packets destined for `VIRTUAL_DNS_IP` and craft a raw IPv4+UDP DNS response.
 pub fn try_handle_dns_udp_packet(pkt: &[u8], dns: &DnsDispatcher) -> Option<Vec<u8>> {
     try_handle_dns_udp_packet_with_domain(pkt, dns).map(|(resp, _)| resp)
@@ -238,5 +267,41 @@ mod tests {
         assert_eq!(reply_udp.src_port(), 53);
         assert_eq!(reply_udp.dst_port(), 54321);
         assert_eq!(&reply_udp.payload()[..2], &0xBEEFu16.to_be_bytes());
+    }
+
+    #[test]
+    fn test_local_dev_l3_packet_reflection() {
+        let raw = build_ipv4_udp_packet(
+            LOCAL_DEV_DEVICE_IP,
+            51000,
+            LOCAL_DEV_PEER_IP,
+            62078,
+            b"rsd-quic-hello",
+        );
+
+        let reflected = try_reflect_local_dev_packet(&raw).expect("expected reflection");
+        let ip = Ipv4Packet::new_checked(&reflected).unwrap();
+        assert!(ip.verify_checksum());
+        assert_eq!(ip.src_addr(), LOCAL_DEV_PEER_IP);
+        assert_eq!(ip.dst_addr(), LOCAL_DEV_DEVICE_IP);
+
+        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+        assert!(udp.verify_checksum(
+            &IpAddress::Ipv4(ip.src_addr()),
+            &IpAddress::Ipv4(ip.dst_addr()),
+        ));
+        assert_eq!(udp.src_port(), 51000);
+        assert_eq!(udp.dst_port(), 62078);
+        assert_eq!(udp.payload(), b"rsd-quic-hello");
+
+        // Non-pair 10.7.0.x traffic must NOT be reflected (handled by LocalDevOutbound).
+        let other = build_ipv4_udp_packet(
+            Ipv4Addr::new(198, 18, 0, 1),
+            51000,
+            Ipv4Addr::new(10, 7, 0, 3),
+            8080,
+            b"dev",
+        );
+        assert!(try_reflect_local_dev_packet(&other).is_none());
     }
 }

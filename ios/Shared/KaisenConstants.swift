@@ -10,6 +10,7 @@ enum KaisenConstants {
     static let tunnelBundleID = "dev.hewig.kaisen.tunnel"
     static let widgetKind = "dev.hewig.kaisen.widget"
     static let settingsKey = "kaisen.profile.settings.v2"
+    static let lastErrorKey = "kaisen.tunnel.lastError"
     static let virtualDNSAddress = "198.18.0.2"
     static let tunnelIPv4Address = "198.18.0.1"
     static let tunnelIPv4SubnetMask = "255.254.0.0"

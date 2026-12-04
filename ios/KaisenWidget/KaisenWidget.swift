@@ -11,76 +11,51 @@ struct ToggleTunnelIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult {
-        let managers = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
-        guard let mgr = managers.first(where: {
-            ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
-                == KaisenConstants.tunnelBundleID
-        }) else {
+        do {
+            guard let mgr = try await TunnelControl.loadManager() else {
+                throw TunnelControlError.notConfigured
+            }
+
+            let status = mgr.connection.status
+            let isActive = status == .connected || status == .connecting || status == .reasserting
+            let targetConnected: Bool
+
+            if isActive {
+                targetConnected = false
+                try await TunnelControl.stop(manager: mgr)
+            } else {
+                targetConnected = true
+                let settings = KaisenProfileSettings.load()
+                try await TunnelControl.start(manager: mgr, settings: settings, updateProtocol: false)
+            }
+
+            // Wait briefly for NEVPNStatus to settle so WidgetKit's post-intent reload
+            // renders the final state instead of getting stuck on "Connecting"/"Disconnecting".
+            var sawConnecting = false
+            for _ in 0..<30 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                let current = mgr.connection.status
+                if targetConnected {
+                    if current == .connected {
+                        break
+                    }
+                    if current == .connecting || current == .reasserting {
+                        sawConnecting = true
+                    } else if sawConnecting && current == .disconnected {
+                        break
+                    }
+                } else if current == .disconnected {
+                    break
+                }
+            }
+
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
             return .result()
+        } catch {
+            TunnelControl.saveLastError(error.localizedDescription)
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+            throw error
         }
-
-        let status = mgr.connection.status
-        let isActive = status == .connected || status == .connecting || status == .reasserting
-
-        let targetConnected: Bool
-        if isActive {
-            targetConnected = false
-            if mgr.isOnDemandEnabled {
-                mgr.isOnDemandEnabled = false
-                try? await mgr.saveToPreferences()
-                try? await mgr.loadFromPreferences()
-            }
-            mgr.connection.stopVPNTunnel()
-        } else {
-            targetConnected = true
-            let settings = KaisenProfileSettings.load()
-            mgr.isEnabled = true
-            mgr.onDemandRules = Self.buildOnDemandRules(for: settings)
-            mgr.isOnDemandEnabled = settings.connectOnDemand
-            try? await mgr.saveToPreferences()
-            try? await mgr.loadFromPreferences()
-            try? mgr.connection.startVPNTunnel()
-        }
-
-        // Wait briefly for NEVPNStatus to settle so WidgetKit's post-intent reload
-        // renders the final state instead of getting stuck on "Connecting"/"Disconnecting".
-        var sawConnecting = false
-        for _ in 0..<30 {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            let current = mgr.connection.status
-            if targetConnected {
-                if current == .connected {
-                    break
-                }
-                if current == .connecting || current == .reasserting {
-                    sawConnecting = true
-                } else if sawConnecting && current == .disconnected {
-                    break
-                }
-            } else if current == .disconnected {
-                break
-            }
-        }
-
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
-        return .result()
-    }
-
-    private static func buildOnDemandRules(for settings: KaisenProfileSettings) -> [NEOnDemandRule] {
-        var rules: [NEOnDemandRule] = []
-        let ssids = settings.trustedSSIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        if !ssids.isEmpty {
-            let disconnectRule = NEOnDemandRuleDisconnect()
-            disconnectRule.interfaceTypeMatch = .wiFi
-            disconnectRule.ssidMatch = ssids
-            rules.append(disconnectRule)
-        }
-        let connectRule = NEOnDemandRuleConnect()
-        connectRule.interfaceTypeMatch = .any
-        rules.append(connectRule)
-        return rules
     }
 }
 
@@ -90,6 +65,7 @@ struct KaisenWidgetEntry: TimelineEntry {
     let date: Date
     let status: NEVPNStatus
     let isConfigured: Bool
+    let lastError: String?
     let proxySummary: String
     let tailscaleSummary: String
     let onDemandSummary: String
@@ -101,8 +77,12 @@ struct KaisenWidgetEntry: TimelineEntry {
     var isActive: Bool {
         status == .connected || status == .connecting || status == .reasserting
     }
+    var hasError: Bool {
+        lastError != nil && !isConnected && !isTransitioning
+    }
 
     var statusLabel: String {
+        if hasError { return "Error" }
         switch status {
         case .connected: return "Connected"
         case .connecting: return "Connecting"
@@ -115,6 +95,7 @@ struct KaisenWidgetEntry: TimelineEntry {
     }
 
     var statusColor: Color {
+        if hasError { return .red }
         switch status {
         case .connected: return .green
         case .connecting, .reasserting: return .orange
@@ -126,6 +107,7 @@ struct KaisenWidgetEntry: TimelineEntry {
         date: .now,
         status: .connected,
         isConfigured: true,
+        lastError: nil,
         proxySummary: "Tokyo H2",
         tailscaleSummary: "Enabled",
         onDemandSummary: "On"
@@ -163,15 +145,20 @@ struct KaisenTimelineProvider: TimelineProvider {
 
     private func loadCurrentEntry() async -> KaisenWidgetEntry {
         let settings = KaisenProfileSettings.load()
-        let managers = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
-        let manager = managers.first {
-            ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
-                == KaisenConstants.tunnelBundleID
+        let manager: NETunnelProviderManager?
+        let errorMessage: String?
+        do {
+            manager = try await TunnelControl.loadManager()
+            errorMessage = TunnelControl.loadLastError()
+        } catch {
+            manager = nil
+            errorMessage = error.localizedDescription
         }
         return KaisenWidgetEntry(
             date: .now,
             status: manager?.connection.status ?? .disconnected,
             isConfigured: manager != nil,
+            lastError: errorMessage,
             proxySummary: settings.proxySummaryText,
             tailscaleSummary: settings.nativeTailscale.summaryText,
             onDemandSummary: settings.onDemandSummaryText
@@ -243,12 +230,18 @@ struct KaisenWidgetView: View {
         let circleFill: Color = {
             if entry.isConnected { return .green }
             if entry.isTransitioning { return .orange }
+            if entry.hasError { return Color.red.opacity(0.18) }
             return Color.secondary.opacity(0.16)
         }()
-        let iconColor: Color = (entry.isConnected || entry.isTransitioning) ? .white : .primary
+        let iconColor: Color = {
+            if entry.isConnected || entry.isTransitioning { return .white }
+            if entry.hasError { return .red }
+            return .primary
+        }()
         let labelColor: Color = {
             if entry.isConnected { return .green }
             if entry.isTransitioning { return .orange }
+            if entry.hasError { return .red }
             return .secondary
         }()
 
