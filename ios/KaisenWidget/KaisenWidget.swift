@@ -210,6 +210,8 @@ struct KaisenWidgetView: View {
                     .minimumScaleFactor(0.85)
             }
 
+            Spacer(minLength: 0)
+
             toggleControl
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -236,6 +238,8 @@ struct KaisenWidgetView: View {
                         .font(.headline)
                         .lineLimit(1)
                 }
+
+                Spacer(minLength: 0)
 
                 toggleControl
             }
