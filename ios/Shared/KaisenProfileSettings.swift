@@ -148,6 +148,20 @@ struct StoredPortForward: Codable, Equatable, Identifiable {
 struct NativeTailscaleSettings: Codable, Equatable {
     var enabled: Bool
     var authKey: String
+    var proxyProfileID: UUID?
+
+    init(enabled: Bool, authKey: String, proxyProfileID: UUID? = nil) {
+        self.enabled = enabled
+        self.authKey = authKey
+        self.proxyProfileID = proxyProfileID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        authKey = try c.decodeIfPresent(String.self, forKey: .authKey) ?? ""
+        proxyProfileID = try c.decodeIfPresent(UUID.self, forKey: .proxyProfileID)
+    }
 
     var summaryText: String {
         guard enabled else { return "Off" }
@@ -156,7 +170,8 @@ struct NativeTailscaleSettings: Codable, Equatable {
 
     static let `default` = NativeTailscaleSettings(
         enabled: false,
-        authKey: ""
+        authKey: "",
+        proxyProfileID: nil
     )
 }
 

@@ -49,6 +49,10 @@ fun SettingsTab(
                 Text("Get auth key")
             }
         }
+        val tsProxyName = settings.profiles.firstOrNull { it.id == settings.tailscaleProxyId }?.displayName ?: "Direct"
+        TextButton(onClick = { dialog = "ts_proxy" }) {
+            Text("Connect via Proxy · $tsProxyName")
+        }
     }
 
     Section("Proxy") {
@@ -172,6 +176,22 @@ fun SettingsTab(
                 Field("tskey-auth-…", key, { key = it }, secret = true)
                 TextButton(onClick = { uriHandler.openUri(TAILSCALE_KEYS_URL) }) {
                     Text("Create key in Tailscale Admin Console")
+                }
+            }
+        }
+        "ts_proxy" -> {
+            var chosen by remember { mutableStateOf(settings.tailscaleProxyId) }
+            Editor("Tailscale transport", dismiss, true, {
+                update(settings.copy(tailscaleProxyId = chosen))
+                dismiss()
+            }) {
+                Text(
+                    "Route Tailscale controlplane and DERP relay through an HTTP/2 proxy when direct DERP is unreachable.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                ProxyChoice("Direct", chosen == null, { chosen = null })
+                settings.profiles.forEach { profile ->
+                    ProxyChoice(profile.displayName, chosen == profile.id, { chosen = profile.id })
                 }
             }
         }

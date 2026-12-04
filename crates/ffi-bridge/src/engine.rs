@@ -153,9 +153,19 @@ impl KaisenEngine {
                     {
                         ts_cfg.hostname = Some(host.to_string());
                     }
-                    let ts = Arc::new(kaisen_tailscale_outbound::TailscaleOutbound::from_config(
-                        ts_cfg,
-                    ));
+                    let ts_dialer = config
+                        .tailnet_proxy
+                        .as_ref()
+                        .and_then(|p| named_proxies.get(&p.name).cloned())
+                        .or_else(|| {
+                            core_protector
+                                .as_ref()
+                                .map(|_| Arc::clone(&direct_outbound))
+                        });
+                    let ts = Arc::new(
+                        kaisen_tailscale_outbound::TailscaleOutbound::from_config(ts_cfg)
+                            .with_transport_dialer(ts_dialer),
+                    );
                     tailscale_handle = Some(Arc::clone(&ts));
                     ts
                 } else if let Some(profile) = &config.tailnet_proxy {

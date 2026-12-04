@@ -10,6 +10,7 @@ use tracing::{debug, info, warn};
 
 pub struct TailscaleOutbound {
     config: TailscaleConfig,
+    transport_dialer: Option<Arc<dyn Outbound>>,
     device: Mutex<Option<Arc<Device>>>,
     lock_sign_command: std::sync::Mutex<Option<String>>,
 }
@@ -28,8 +29,54 @@ impl TailscaleOutbound {
     pub fn from_config(config: TailscaleConfig) -> Self {
         Self {
             config,
+            transport_dialer: None,
             device: Mutex::new(None),
             lock_sign_command: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Route Tailscale controlplane and DERP TCP connections through an upstream
+    /// [`Outbound`] (for example, an `H2ProxyOutbound` when DERP is blocked, or a
+    /// `SocketProtector`-wrapped `DirectOutbound` on Android).
+    pub fn with_transport_dialer(mut self, dialer: Option<Arc<dyn Outbound>>) -> Self {
+        self.transport_dialer = dialer;
+        self
+    }
+
+    fn install_transport_dialers(&self) {
+        if let Some(ref outbound) = self.transport_dialer {
+            info!(
+                dialer = outbound.name(),
+                "routing tailscale-rs controlplane and DERP through custom outbound"
+            );
+            let ctrl_out = Arc::clone(outbound);
+            ts_control::set_custom_tcp_dialer(Some(Arc::new(move |host, port| {
+                let out = Arc::clone(&ctrl_out);
+                Box::pin(async move {
+                    let target = match host.parse::<IpAddr>() {
+                        Ok(ip) => TargetAddr::Ip(SocketAddr::new(ip, port)),
+                        Err(_) => TargetAddr::Domain(host, port),
+                    };
+                    let stream = out.dial_tcp(target).await?;
+                    Ok(Box::new(stream) as Box<dyn ts_control::AsyncStream>)
+                })
+            })));
+
+            let derp_out = Arc::clone(outbound);
+            ts_derp::dial::set_custom_tcp_dialer(Some(Arc::new(move |host, port| {
+                let out = Arc::clone(&derp_out);
+                Box::pin(async move {
+                    let target = match host.parse::<IpAddr>() {
+                        Ok(ip) => TargetAddr::Ip(SocketAddr::new(ip, port)),
+                        Err(_) => TargetAddr::Domain(host, port),
+                    };
+                    let stream = out.dial_tcp(target).await?;
+                    Ok(Box::new(stream) as Box<dyn ts_derp::dial::AsyncStream>)
+                })
+            })));
+        } else {
+            ts_control::set_custom_tcp_dialer(None);
+            ts_derp::dial::set_custom_tcp_dialer(None);
         }
     }
 
@@ -90,6 +137,8 @@ impl TailscaleOutbound {
         ts_cfg.client_name = Some("kaisen".to_string());
         ts_cfg.requested_hostname = self.config.hostname.clone();
         ts_cfg.ephemeral = self.config.ephemeral;
+
+        self.install_transport_dialers();
 
         info!(
             key_file = %key_file.display(),
@@ -211,5 +260,7 @@ impl Outbound for TailscaleOutbound {
                     .await;
             }
         }
+        ts_control::set_custom_tcp_dialer(None);
+        ts_derp::dial::set_custom_tcp_dialer(None);
     }
 }

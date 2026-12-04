@@ -238,12 +238,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let authKey: String? = settings.nativeTailscale.enabled && !settings.nativeTailscale.authKey.isEmpty
             ? settings.nativeTailscale.authKey
             : nil
+        let tailnetProxy: ProxyProfile? = settings.nativeTailscale.proxyProfileID
+            .flatMap { id in validProfiles.first(where: { $0.id == id }) }
+            .map { $0.toFfiProfile(nameByID: nameByID) }
 
         return KaisenConfig(
             localDevCidr: settings.localDevCidr,
             localDevPorts: [],
             portForwards: forwards,
-            tailnetProxy: nil,
+            tailnetProxy: tailnetProxy,
             defaultProxy: nil,
             proxyProfiles: ffiProfiles,
             defaultProxyName: defaultProxyName,

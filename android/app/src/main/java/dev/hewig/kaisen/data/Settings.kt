@@ -74,6 +74,7 @@ data class Settings(
     val forwards: List<Forward> = emptyList(),
     val tailscale: Boolean = false,
     val authKey: String = "",
+    val tailscaleProxyId: String? = null,
     val profiles: List<StoredProxy> = emptyList(),
     val selected: String? = null,
     val bypass: List<String> = listOf("local"),
@@ -118,12 +119,13 @@ data class Settings(
         }
 
         val geoipPath = ensureGeoipFile(context)
+        val tailnetProxy = validProfiles.firstOrNull { it.id == tailscaleProxyId }?.profile(nameById)
 
         return KaisenConfig(
             localDevCidr = cidr,
             localDevPorts = emptyList(),
             portForwards = forwards.map { PortForward(it.virtual.toUShort(), it.local.toUShort()) },
-            tailnetProxy = null,
+            tailnetProxy = tailnetProxy,
             defaultProxy = null,
             proxyProfiles = ffiProfiles,
             defaultProxyName = proxy?.takeIf { it.host.isNotBlank() }?.displayName,

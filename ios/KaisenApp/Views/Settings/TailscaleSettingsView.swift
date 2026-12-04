@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TailscaleSettingsView: View {
     @Binding var config: NativeTailscaleSettings
+    let proxyProfiles: [StoredProxyProfile]
     @State private var showAuthKey = false
 
     var body: some View {
@@ -41,6 +42,19 @@ struct TailscaleSettingsView: View {
                 Text("Auth Key")
             } footer: {
                 Text("Create an auth key in [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys) (Settings → Keys).")
+            }
+
+            Section {
+                Picker("Connect via Proxy", selection: $config.proxyProfileID) {
+                    Text("Direct").tag(UUID?.none)
+                    ForEach(proxyProfiles) { profile in
+                        Text(profile.displayName).tag(UUID?.some(profile.id))
+                    }
+                }
+            } header: {
+                Text("Transport")
+            } footer: {
+                Text("Route Tailscale controlplane and DERP relay through an HTTP/2 proxy when direct DERP is unreachable.")
             }
         }
         .formStyle(.grouped)

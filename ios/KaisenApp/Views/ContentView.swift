@@ -172,7 +172,10 @@ struct ContentView: View {
         case .rules:
             RoutingRulesView(settings: $manager.settings)
         case .tailscale:
-            TailscaleSettingsView(config: $manager.settings.nativeTailscale)
+            TailscaleSettingsView(
+                config: $manager.settings.nativeTailscale,
+                proxyProfiles: manager.settings.proxyProfiles
+            )
         case .localhost:
             LocalhostSettingsView(settings: $manager.settings)
         case .bypassDomains:

@@ -22,7 +22,10 @@ struct SettingsTabView: View {
 
                 Section("Tailnet") {
                     NavigationLink {
-                        TailscaleSettingsView(config: $settings.nativeTailscale)
+                        TailscaleSettingsView(
+                            config: $settings.nativeTailscale,
+                            proxyProfiles: settings.proxyProfiles
+                        )
                     } label: {
                         SettingsRowLabel(
                             icon: "point.3.connected.trianglepath.dotted",

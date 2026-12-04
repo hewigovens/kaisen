@@ -2,6 +2,7 @@ use crate::config::TailscaleConfig;
 use async_trait::async_trait;
 use kaisen_vpn_core::outbound::{AsyncReadWrite, Outbound, TargetAddr};
 use std::io;
+use std::sync::Arc;
 
 pub struct TailscaleOutbound {
     name: String,
@@ -14,6 +15,10 @@ impl TailscaleOutbound {
 
     pub fn from_config(config: TailscaleConfig) -> Self {
         Self { name: config.name }
+    }
+
+    pub fn with_transport_dialer(self, _dialer: Option<Arc<dyn Outbound>>) -> Self {
+        self
     }
 }
 

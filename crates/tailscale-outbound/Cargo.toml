@@ -7,11 +7,13 @@ license.workspace = true
 [features]
 default = []
 # Native pure-Rust Tailscale integration via tailscale/tailscale-rs
-native-tailscale = ["dep:tailscale", "dep:tokio", "dep:tracing"]
+native-tailscale = ["dep:tailscale", "dep:ts_control", "dep:ts_derp", "dep:tokio", "dep:tracing"]
 
 [dependencies]
 async-trait.workspace = true
 kaisen-vpn-core.workspace = true
-tailscale = { version = "0.7.1", optional = true }
+tailscale = { git = "https://github.com/hewigovens/tailscale-rs.git", rev = "85a41a585b8d74be9ff95088e6dfbc03b6ba5874", optional = true }
+ts_control = { git = "https://github.com/hewigovens/tailscale-rs.git", rev = "85a41a585b8d74be9ff95088e6dfbc03b6ba5874", optional = true }
+ts_derp = { git = "https://github.com/hewigovens/tailscale-rs.git", rev = "85a41a585b8d74be9ff95088e6dfbc03b6ba5874", optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
