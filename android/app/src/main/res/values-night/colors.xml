@@ -4,10 +4,10 @@
     <color name="widget_stroke">#26FFFFFF</color>
     <color name="widget_text_primary">#F9FAFB</color>
     <color name="widget_text_secondary">#9CA3AF</color>
-    <color name="widget_btn_connect_bg">#3B82F6</color>
-    <color name="widget_btn_connect_fg">#FFFFFF</color>
-    <color name="widget_btn_disconnect_bg">#374151</color>
-    <color name="widget_btn_disconnect_fg">#F9FAFB</color>
-    <color name="widget_dot_connected">#4ADE80</color>
-    <color name="widget_dot_disconnected">#6B7280</color>
+    <color name="widget_power_on_bg">#22C55E</color>
+    <color name="widget_power_off_bg">#374151</color>
+    <color name="widget_power_icon_on">#FFFFFF</color>
+    <color name="widget_power_icon_off">#F9FAFB</color>
+    <color name="widget_status_connected">#4ADE80</color>
+    <color name="widget_status_disconnected">#9CA3AF</color>
 </resources>

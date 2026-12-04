@@ -10,7 +10,6 @@ import android.net.VpnService
 import android.widget.RemoteViews
 import dev.hewig.kaisen.MainActivity
 import dev.hewig.kaisen.R
-import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.vpn.KaisenVpnService
 
 class KaisenWidgetProvider : AppWidgetProvider() {
@@ -28,21 +27,39 @@ class KaisenWidgetProvider : AppWidgetProvider() {
         private fun buildViews(context: Context): RemoteViews {
             val state = KaisenVpnService.state.value
             val connected = state.active != null
-            val settings = state.active ?: Settings.load(context)
-            val proxyName = settings.proxy?.displayName
 
-            val subtitle = when {
-                connected && state.alwaysOn -> if (proxyName != null) "Always-On · $proxyName" else "Always-On"
-                connected -> if (proxyName != null) "Connected · $proxyName" else "Connected"
-                proxyName != null -> "Off · $proxyName"
+            val statusText = when {
+                connected && state.alwaysOn -> "Always-On"
+                connected -> "Connected"
                 else -> "Disconnected"
             }
 
             val views = RemoteViews(context.packageName, R.layout.widget_kaisen)
-            views.setTextViewText(R.id.widget_subtitle, subtitle)
-            views.setImageViewResource(
-                R.id.widget_status_dot,
-                if (connected) R.drawable.widget_dot_connected else R.drawable.widget_dot_disconnected,
+            views.setTextViewText(R.id.widget_status_text, statusText)
+            views.setTextColor(
+                R.id.widget_status_text,
+                context.getColor(
+                    if (connected) R.color.widget_status_connected else R.color.widget_status_disconnected,
+                ),
+            )
+            views.setInt(
+                R.id.widget_header_icon,
+                "setColorFilter",
+                context.getColor(
+                    if (connected) R.color.widget_status_connected else R.color.widget_text_secondary,
+                ),
+            )
+            views.setInt(
+                R.id.widget_power_circle,
+                "setBackgroundResource",
+                if (connected) R.drawable.widget_power_circle_on else R.drawable.widget_power_circle_off,
+            )
+            views.setInt(
+                R.id.widget_power_icon,
+                "setColorFilter",
+                context.getColor(
+                    if (connected) R.color.widget_power_icon_on else R.color.widget_power_icon_off,
+                ),
             )
 
             val openIntent = PendingIntent.getActivity(
@@ -54,28 +71,15 @@ class KaisenWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, openIntent)
 
             if (state.alwaysOn && connected) {
-                views.setTextViewText(R.id.widget_toggle_button, "Always-On")
-                views.setInt(R.id.widget_toggle_button, "setBackgroundResource", R.drawable.widget_button_disconnect)
-                views.setTextColor(R.id.widget_toggle_button, context.getColor(R.color.widget_btn_disconnect_fg))
-                views.setOnClickPendingIntent(R.id.widget_toggle_button, openIntent)
+                views.setOnClickPendingIntent(R.id.widget_toggle_area, openIntent)
             } else {
-                views.setTextViewText(R.id.widget_toggle_button, if (connected) "Disconnect" else "Connect")
-                views.setInt(
-                    R.id.widget_toggle_button,
-                    "setBackgroundResource",
-                    if (connected) R.drawable.widget_button_disconnect else R.drawable.widget_button_connect,
-                )
-                views.setTextColor(
-                    R.id.widget_toggle_button,
-                    context.getColor(if (connected) R.color.widget_btn_disconnect_fg else R.color.widget_btn_connect_fg),
-                )
                 val toggleIntent = PendingIntent.getBroadcast(
                     context,
                     1,
                     Intent(context, KaisenWidgetProvider::class.java).setAction(ACTION_TOGGLE),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-                views.setOnClickPendingIntent(R.id.widget_toggle_button, toggleIntent)
+                views.setOnClickPendingIntent(R.id.widget_toggle_area, toggleIntent)
             }
 
             return views

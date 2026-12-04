@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_bg">#F7F9FC</color>
-    <color name="widget_stroke">#1F000000</color>
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_stroke">#1A000000</color>
     <color name="widget_text_primary">#111827</color>
     <color name="widget_text_secondary">#6B7280</color>
-    <color name="widget_btn_connect_bg">#2563EB</color>
-    <color name="widget_btn_connect_fg">#FFFFFF</color>
-    <color name="widget_btn_disconnect_bg">#E5E7EB</color>
-    <color name="widget_btn_disconnect_fg">#111827</color>
-    <color name="widget_dot_connected">#22C55E</color>
-    <color name="widget_dot_disconnected">#9CA3AF</color>
+    <color name="widget_power_on_bg">#22C55E</color>
+    <color name="widget_power_off_bg">#E5E7EB</color>
+    <color name="widget_power_icon_on">#FFFFFF</color>
+    <color name="widget_power_icon_off">#111827</color>
+    <color name="widget_status_connected">#16A34A</color>
+    <color name="widget_status_disconnected">#6B7280</color>
 </resources>
