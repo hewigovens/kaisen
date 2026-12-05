@@ -115,6 +115,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 To sign release APKs with your own keystore, create a gitignored `android/keystore.properties` (with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or pass `KAISEN_KEYSTORE_*` environment variables.
 
+## Privacy
+
+Kaisen does not collect, store, or transmit any personal data, analytics, crash reports, or browsing history to the developer or any third party.
+
+- **Local-only configuration:** Proxy profiles, routing rules, and settings are stored strictly on-device (Apple Keychain / App Group `UserDefaults` on iOS & macOS; Android Keystore / `SharedPreferences` on Android).
+- **User-controlled traffic:** Network traffic is routed solely according to your own rules (local loopback, your own Tailscale tailnet, or your own HTTP/2 proxy servers).
+- **On-device diagnostics:** Debug logs and recent connection counters remain in memory / local device storage and are never uploaded.
+
 ## Contributing
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, guidelines, and PR checks.
