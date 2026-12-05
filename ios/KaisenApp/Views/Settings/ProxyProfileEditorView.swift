@@ -88,6 +88,16 @@ struct ProxyProfileFieldsForm: View {
                         .focused($focusedField, equals: .port)
                         .onSubmit { focusedField = .sni }
                 }
+                Picker("Protocol", selection: $profile.protocolKind) {
+                    ForEach(ProxyProtocol.allCases) { proto in
+                        Text(proto.label).tag(proto)
+                    }
+                }
+                .onChange(of: profile.protocolKind) { _, newValue in
+                    if newValue == .http3 {
+                        profile.dialerProxyID = nil
+                    }
+                }
                 LabeledContent("SNI") {
                     TextField("", text: $profile.sni, prompt: Text("Optional"))
                         .labelsHidden()
@@ -159,7 +169,7 @@ struct ProxyProfileFieldsForm: View {
                 }
             }
 
-            if !relayCandidates.isEmpty {
+            if profile.protocolKind == .http2 && !relayCandidates.isEmpty {
                 Section("Chaining") {
                     Picker("Relay Proxy", selection: $profile.dialerProxyID) {
                         Text("Direct").tag(UUID?.none)

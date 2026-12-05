@@ -88,7 +88,7 @@ struct ProxyProfilesListView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("HTTP/2 Proxy")
+        .navigationTitle("HTTP Proxy")
         .kaisenInlineTitle()
         .sheet(item: $addingProfile) { draft in
             NewProxyProfileSheet(draft: draft, allProfiles: profiles) { created in
@@ -101,12 +101,14 @@ struct ProxyProfilesListView: View {
     }
 
     private func subtitle(for profile: StoredProxyProfile) -> String {
-        if let dialerID = profile.dialerProxyID,
+        let base = "\(profile.protocolKind.shortLabel) · \(profile.addressText)"
+        if profile.protocolKind == .http2,
+           let dialerID = profile.dialerProxyID,
            let dialer = profiles.first(where: { $0.id == dialerID })
         {
-            return "\(profile.addressText) · via \(dialer.displayName)"
+            return "\(base) · via \(dialer.displayName)"
         }
-        return profile.addressText
+        return base
     }
 
     private func deleteProfile(id: UUID) {

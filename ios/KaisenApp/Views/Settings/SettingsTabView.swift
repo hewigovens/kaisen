@@ -57,7 +57,7 @@ struct SettingsTabView: View {
                         SettingsRowLabel(
                             icon: "globe",
                             color: .blue,
-                            title: "HTTP/2 Proxy",
+                            title: "HTTP Proxy",
                             value: settings.proxySummaryText
                         )
                     }

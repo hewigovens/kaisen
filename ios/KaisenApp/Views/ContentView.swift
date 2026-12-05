@@ -47,7 +47,7 @@ struct ContentView: View {
                 }
 
                 Section("Routing") {
-                    sidebarRow("HTTP/2 Proxy", icon: "globe", color: .blue)
+                    sidebarRow("HTTP Proxy", icon: "globe", color: .blue)
                         .tag(MacSidebarItem.proxy)
                     sidebarRow("Routing Rules", icon: "list.bullet.rectangle", color: .teal)
                         .tag(MacSidebarItem.rules)

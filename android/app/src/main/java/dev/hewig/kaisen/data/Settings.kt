@@ -4,15 +4,43 @@ import android.content.Context
 import android.os.Build
 import java.io.File
 import java.util.UUID
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import uniffi.kaisen_ffi.KaisenConfig
 import uniffi.kaisen_ffi.PortForward
 import uniffi.kaisen_ffi.ProxyProfile
+import uniffi.kaisen_ffi.ProxyProtocol
 import uniffi.kaisen_ffi.RoutingRuleConfig
 import uniffi.kaisen_ffi.RuleActionKind
 import uniffi.kaisen_ffi.RuleKind
+
+val ProxyProtocol.label: String
+    get() = when (this) {
+        ProxyProtocol.HTTP2 -> "HTTP/2"
+        ProxyProtocol.HTTP3 -> "HTTP/3 (QUIC)"
+    }
+
+val ProxyProtocol.shortLabel: String
+    get() = when (this) {
+        ProxyProtocol.HTTP2 -> "H2"
+        ProxyProtocol.HTTP3 -> "H3"
+    }
+
+object ProxyProtocolSerializer : KSerializer<ProxyProtocol> {
+    override val descriptor = PrimitiveSerialDescriptor("ProxyProtocol", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: ProxyProtocol) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): ProxyProtocol =
+        when (decoder.decodeString().uppercase()) {
+            "HTTP3" -> ProxyProtocol.HTTP3
+            else -> ProxyProtocol.HTTP2
+        }
+}
 
 @Serializable
 data class StoredProxy(
@@ -20,6 +48,8 @@ data class StoredProxy(
     val name: String = "",
     val host: String = "",
     val port: Int = 443,
+    @Serializable(with = ProxyProtocolSerializer::class)
+    val protocol: ProxyProtocol = ProxyProtocol.HTTP2,
     val sni: String = "",
     val username: String = "",
     val password: String = "",
@@ -32,10 +62,11 @@ data class StoredProxy(
         name = displayName,
         host = host,
         port = port.toUShort(),
+        protocol = protocol,
         sni = sni.ifBlank { null },
         username = username.ifEmpty { null },
         password = password.ifEmpty { null },
-        dialerProxy = dialerProxyId?.let { nameById[it] },
+        dialerProxy = if (protocol == ProxyProtocol.HTTP3) null else dialerProxyId?.let { nameById[it] },
         dohUrl = dohUrl.trim().ifBlank { null },
     )
 }

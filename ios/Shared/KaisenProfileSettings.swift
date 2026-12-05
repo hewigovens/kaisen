@@ -1,10 +1,59 @@
 import Foundation
 
+#if KAISEN_WIDGET
+// KaisenWidget does not link KaisenFFI; mirror the UniFFI ProxyProtocol cases for settings decoding.
+enum ProxyProtocol: Equatable, Hashable {
+    case http2
+    case http3
+}
+#endif
+
+extension ProxyProtocol: Codable, CaseIterable, Identifiable {
+    public static var allCases: [ProxyProtocol] { [.http2, .http3] }
+    public var id: String { rawValueString }
+
+    private var rawValueString: String {
+        switch self {
+        case .http2: return "http2"
+        case .http3: return "http3"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "http3": self = .http3
+        default: self = .http2
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValueString)
+    }
+
+    var label: String {
+        switch self {
+        case .http2: return "HTTP/2"
+        case .http3: return "HTTP/3 (QUIC)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .http2: return "H2"
+        case .http3: return "H3"
+        }
+    }
+}
+
 struct StoredProxyProfile: Codable, Equatable, Identifiable {
     var id: UUID = UUID()
     var name: String
     var host: String
     var port: UInt16
+    var protocolKind: ProxyProtocol = .http2
     var sni: String
     var username: String
     var password: String
@@ -16,6 +65,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
         name: String,
         host: String,
         port: UInt16,
+        protocolKind: ProxyProtocol = .http2,
         sni: String,
         username: String,
         password: String,
@@ -26,6 +76,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
         self.name = name
         self.host = host
         self.port = port
+        self.protocolKind = protocolKind
         self.sni = sni
         self.username = username
         self.password = password
@@ -39,6 +90,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         port = try c.decodeIfPresent(UInt16.self, forKey: .port) ?? 443
+        protocolKind = try c.decodeIfPresent(ProxyProtocol.self, forKey: .protocolKind) ?? .http2
         sni = try c.decodeIfPresent(String.self, forKey: .sni) ?? ""
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
         password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
@@ -63,10 +115,11 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
             name: displayName,
             host: host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: port,
+            protocol: protocolKind,
             sni: sni.isEmpty ? nil : sni,
             username: username.isEmpty ? nil : username,
             password: password.isEmpty ? nil : password,
-            dialerProxy: dialerProxyID.flatMap { nameByID[$0] },
+            dialerProxy: protocolKind == .http3 ? nil : dialerProxyID.flatMap { nameByID[$0] },
             dohUrl: trimmedDoh.isEmpty ? nil : trimmedDoh
         )
     }

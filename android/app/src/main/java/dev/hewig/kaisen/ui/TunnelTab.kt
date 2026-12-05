@@ -137,7 +137,7 @@ fun TunnelTab(
         DetailRow(
             iconRes = R.drawable.ic_route_proxy,
             badgeColor = Color(0xFF2563EB),
-            label = "HTTP/2 Proxy",
+            label = "HTTP Proxy",
             value = routes.proxy?.displayName ?: "Off",
         )
     }

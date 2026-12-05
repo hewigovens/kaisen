@@ -9,9 +9,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.StoredProxy
+import dev.hewig.kaisen.data.label
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.kaisen_ffi.ProxyProtocol
 import uniffi.kaisen_ffi.ProxyValidationResult
 import uniffi.kaisen_ffi.validateProxy
 
@@ -49,11 +51,25 @@ internal fun ProxyEditor(
         Field("Name", draft.name, { draft = draft.copy(name = it) }, imeAction = ImeAction.Next)
         Field("Host", draft.host, { draft = draft.copy(host = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
         Field("Port", port, { port = it }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Number)
+        Spacer(Modifier.height(4.dp))
+        Text("Protocol", style = MaterialTheme.typography.labelLarge)
+        ProxyProtocol.entries.forEach { proto ->
+            ProxyChoice(
+                proto.label,
+                draft.protocol == proto,
+                {
+                    draft = draft.copy(
+                        protocol = proto,
+                        dialerProxyId = if (proto == ProxyProtocol.HTTP3) null else draft.dialerProxyId,
+                    )
+                },
+            )
+        }
         Field("TLS server name (optional)", draft.sni, { draft = draft.copy(sni = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
         Field("DoH URL (optional)", draft.dohUrl, { draft = draft.copy(dohUrl = it) }, imeAction = ImeAction.Next, keyboardType = KeyboardType.Uri)
         Field("Username", draft.username, { draft = draft.copy(username = it) }, imeAction = ImeAction.Next)
         Field("Password", draft.password, { draft = draft.copy(password = it) }, secret = true, imeAction = ImeAction.Done)
-        if (relayCandidates.isNotEmpty()) {
+        if (draft.protocol == ProxyProtocol.HTTP2 && relayCandidates.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text("Relay proxy (chaining)", style = MaterialTheme.typography.labelLarge)
             ProxyChoice("Direct", draft.dialerProxyId == null, { draft = draft.copy(dialerProxyId = null) })

@@ -16,6 +16,8 @@ import dev.hewig.kaisen.data.Forward
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.StoredRuleAction
+import dev.hewig.kaisen.data.shortLabel
+import uniffi.kaisen_ffi.ProxyProtocol
 
 private const val TAILSCALE_KEYS_URL = "https://login.tailscale.com/admin/settings/keys"
 
@@ -58,8 +60,11 @@ fun SettingsTab(
     Section("Proxy") {
         ProxyChoice("Off (Direct)", settings.selected == null, { update(settings.copy(selected = null)) })
         settings.profiles.forEach { profile ->
-            val relay = profile.dialerProxyId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
-            val address = if (relay != null) "${profile.host}:${profile.port} · via ${relay.displayName}" else "${profile.host}:${profile.port}"
+            val relay = if (profile.protocol == ProxyProtocol.HTTP2) {
+                profile.dialerProxyId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
+            } else null
+            val base = "${profile.protocol.shortLabel} · ${profile.host}:${profile.port}"
+            val address = if (relay != null) "$base · via ${relay.displayName}" else base
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     ProxyChoice(
@@ -186,7 +191,7 @@ fun SettingsTab(
                 dismiss()
             }) {
                 Text(
-                    "Route Tailscale controlplane and DERP relay through an HTTP/2 proxy when direct DERP is unreachable.",
+                    "Route Tailscale controlplane and DERP relay through an HTTP proxy when direct DERP is unreachable.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 ProxyChoice("Direct", chosen == null, { chosen = null })

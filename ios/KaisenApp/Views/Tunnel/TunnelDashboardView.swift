@@ -158,7 +158,7 @@ struct TunnelDashboardView: View {
             SettingsRowLabel(
                 icon: "globe",
                 color: .blue,
-                title: "HTTP/2 Proxy",
+                title: "HTTP Proxy",
                 value: manager.settings.proxySummaryText
             )
         }

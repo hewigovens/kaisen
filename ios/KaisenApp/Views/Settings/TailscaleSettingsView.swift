@@ -54,7 +54,7 @@ struct TailscaleSettingsView: View {
             } header: {
                 Text("Transport")
             } footer: {
-                Text("Route Tailscale controlplane and DERP relay through an HTTP/2 proxy when direct DERP is unreachable.")
+                Text("Route Tailscale controlplane and DERP relay through an HTTP proxy when direct DERP is unreachable.")
             }
         }
         .formStyle(.grouped)
