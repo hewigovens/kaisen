@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 mod macos {
-    use kaisen_ffi::{KaisenConfig, KaisenEngine, ProxyProfile};
+    use kaisen_ffi::{KaisenConfig, KaisenEngine, ProxyProfile, ProxyProtocol};
     use std::env;
     use std::io;
     use std::mem;
@@ -140,10 +140,19 @@ mod macos {
                     .ok()
                     .and_then(|p| p.parse().ok())
                     .unwrap_or(443);
+                let protocol = if matches!(
+                    env::var("KAISEN_PROXY_H3").ok().as_deref(),
+                    Some("1" | "true" | "yes")
+                ) {
+                    ProxyProtocol::Http3
+                } else {
+                    ProxyProtocol::Http2
+                };
                 ProxyProfile {
-                    name: "h2-proxy".to_string(),
+                    name: "proxy".to_string(),
                     host,
                     port,
+                    protocol,
                     sni: env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty()),
                     username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
                     password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),

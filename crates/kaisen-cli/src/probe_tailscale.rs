@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 
 pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
-    kaisen_proxy_h2::ensure_crypto_provider();
+    kaisen_proxy::ensure_crypto_provider();
 
     let auth_key = env::var("TS_AUTH_KEY").ok().filter(|s| !s.is_empty());
     let state_dir = env::var("TS_STATE_DIR")

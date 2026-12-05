@@ -1,6 +1,6 @@
 #[cfg(target_os = "windows")]
 mod windows {
-    use kaisen_ffi::{KaisenConfig, KaisenEngine, ProxyProfile};
+    use kaisen_ffi::{KaisenConfig, KaisenEngine, ProxyProfile, ProxyProtocol};
     use kaisen_vpn_core::tun::PacketDevice;
     use std::env;
     use std::io;
@@ -145,10 +145,19 @@ mod windows {
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(443);
+                let protocol = if matches!(
+                    env::var("KAISEN_PROXY_H3").ok().as_deref(),
+                    Some("1" | "true" | "yes")
+                ) {
+                    ProxyProtocol::Http3
+                } else {
+                    ProxyProtocol::Http2
+                };
                 ProxyProfile {
-                    name: "h2-proxy".to_string(),
+                    name: "proxy".to_string(),
                     host,
                     port,
+                    protocol,
                     username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
                     password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),
                     sni: env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty()),

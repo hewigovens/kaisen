@@ -1,5 +1,5 @@
 use crate::dotenv::parse_target;
-use kaisen_proxy_h2::{DohClient, H2ProxyConfig, H2ProxyOutbound};
+use kaisen_proxy::{DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
 use kaisen_vpn_core::rules::{decode_first_a_record, encode_dns_a_query, DnsTransport};
 use std::env;
@@ -10,7 +10,7 @@ pub async fn run_doh(
     url: String,
     domain: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    kaisen_proxy_h2::ensure_crypto_provider();
+    kaisen_proxy::ensure_crypto_provider();
     let domain = domain.unwrap_or_else(|| "example.com".to_string());
     let doh = DohClient::new(&url, None)?;
     let t0 = Instant::now();
@@ -22,8 +22,11 @@ pub async fn run_doh(
     Ok(())
 }
 
-pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
-    kaisen_proxy_h2::ensure_crypto_provider();
+pub async fn run(
+    target_arg: Option<String>,
+    force_h3: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    kaisen_proxy::ensure_crypto_provider();
 
     let host = env::var("KAISEN_PROXY_HOST")
         .map_err(|_| "KAISEN_PROXY_HOST is required (set in .env or shell)")?;
@@ -31,6 +34,19 @@ pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::E
         .or_else(|_| env::var("KAISEN_PORT"))
         .unwrap_or_else(|_| "443".to_string())
         .parse()?;
+    let use_h3 = force_h3
+        || matches!(
+            env::var("KAISEN_PROXY_H3").ok().as_deref(),
+            Some("1" | "true" | "yes")
+        )
+        || matches!(
+            env::var("KAISEN_PROXY_PROTOCOL")
+                .ok()
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("h3" | "http3" | "quic")
+        );
     let sni = env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty());
     let user = env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty());
     let pass = env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty());
@@ -46,9 +62,14 @@ pub async fn run(target_arg: Option<String>) -> Result<(), Box<dyn std::error::E
         cfg = cfg.with_basic_auth(u, pass.unwrap_or_default());
     }
 
-    let outbound = H2ProxyOutbound::new(cfg, None)?;
+    let proto_label = if use_h3 { "H3 (QUIC)" } else { "H2" };
+    let outbound: Box<dyn Outbound> = if use_h3 {
+        Box::new(H3ProxyOutbound::new(cfg, None)?)
+    } else {
+        Box::new(H2ProxyOutbound::new(cfg, None)?)
+    };
 
-    println!("Dialing {target} via H2 proxy (port {port})...");
+    println!("Dialing {target} via {proto_label} proxy (port {port})...");
     let t0 = Instant::now();
     let mut stream = outbound.dial_tcp(target.clone()).await?;
     println!("CONNECT 200 OK in {:?}", t0.elapsed());

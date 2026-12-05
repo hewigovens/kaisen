@@ -2,7 +2,7 @@ use crate::log_buffer;
 use crate::types::{
     KaisenError, ProxyProfile, ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind,
 };
-use kaisen_proxy_h2::{DohClient, H2ProxyConfig, H2ProxyOutbound};
+use kaisen_proxy::{DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound, ProxyProtocol};
 use kaisen_vpn_core::outbound::{Outbound, SocketProtector as CoreSocketProtector, TargetAddr};
 use kaisen_vpn_core::router::IpCidr;
 use kaisen_vpn_core::rules::{
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tokio::runtime::Builder as RuntimeBuilder;
 use tracing::warn;
 
-fn build_h2_outbound(
+fn build_proxy_outbound(
     profile: &ProxyProfile,
     protector: Option<Arc<dyn CoreSocketProtector>>,
     dialer: Option<Arc<dyn Outbound>>,
@@ -31,12 +31,31 @@ fn build_h2_outbound(
     cfg.password = profile.password.clone();
     cfg.doh_url = profile.doh_url.clone();
 
-    let outbound = H2ProxyOutbound::with_dialer(cfg, protector, dialer).map_err(|e| {
-        KaisenError::InvalidConfig {
-            reason: format!("failed to initialize H2 proxy '{}': {e}", profile.name),
+    match profile.protocol {
+        ProxyProtocol::Http2 => {
+            let outbound = H2ProxyOutbound::with_dialer(cfg, protector, dialer).map_err(|e| {
+                KaisenError::InvalidConfig {
+                    reason: format!("failed to initialize HTTP/2 proxy '{}': {e}", profile.name),
+                }
+            })?;
+            Ok(Arc::new(outbound))
         }
-    })?;
-    Ok(Arc::new(outbound))
+        ProxyProtocol::Http3 => {
+            if dialer.is_some() {
+                return Err(KaisenError::InvalidConfig {
+                    reason: format!(
+                        "HTTP/3 (QUIC) proxy '{}' cannot chain through another dialer_proxy (QUIC uses UDP)",
+                        profile.name
+                    ),
+                });
+            }
+            let outbound =
+                H3ProxyOutbound::new(cfg, protector).map_err(|e| KaisenError::InvalidConfig {
+                    reason: format!("failed to initialize HTTP/3 proxy '{}': {e}", profile.name),
+                })?;
+            Ok(Arc::new(outbound))
+        }
+    }
 }
 
 /// Build all named proxy profiles in topological dependency order (`dialer_proxy` first)
@@ -104,7 +123,7 @@ pub(crate) fn build_proxy_map(
             None
         };
 
-        let outbound = build_h2_outbound(profile, protector.clone(), dialer)?;
+        let outbound = build_proxy_outbound(profile, protector.clone(), dialer)?;
         built.insert(name.to_string(), outbound);
         state.insert(name, 2);
         Ok(())
@@ -198,14 +217,14 @@ pub(crate) fn compile_rules(
     Ok(CompiledRuleSet::compile(rules, geoip_table))
 }
 
-/// Validate an HTTP/2 proxy profile (including any `dialer_proxy` chain in `all_profiles`)
-/// by performing a live TLS + ALPN `h2` + `CONNECT` probe with a 6-second timeout.
+/// Validate an HTTP/2 or HTTP/3 proxy profile (including any `dialer_proxy` chain in `all_profiles`)
+/// by performing a live TLS/QUIC + `CONNECT` probe with a 6-second timeout.
 pub fn validate_proxy_profile(
     mut profile: ProxyProfile,
     all_profiles: Vec<ProxyProfile>,
 ) -> ProxyValidationResult {
     log_buffer::init_logging();
-    kaisen_proxy_h2::ensure_crypto_provider();
+    kaisen_proxy::ensure_crypto_provider();
 
     if profile.name.trim().is_empty() {
         profile.name = profile.host.trim().to_string();

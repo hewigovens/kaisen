@@ -46,7 +46,7 @@ impl KaisenEngine {
         protector: Option<Box<dyn SocketProtector>>,
     ) -> Result<Arc<Self>, KaisenError> {
         log_buffer::init_logging();
-        kaisen_proxy_h2::ensure_crypto_provider();
+        kaisen_proxy::ensure_crypto_provider();
         info!(
             profiles = config.proxy_profiles.len(),
             default_proxy = config.default_proxy_name.as_deref().unwrap_or("none"),
@@ -206,16 +206,17 @@ impl KaisenEngine {
             &named_proxies,
         )?;
         let lazy_dns = if compiled_rules.has_geoip_rules() {
-            let resolver = if let Some(doh_url) = active_doh_url {
-                let doh = kaisen_proxy_h2::DohClient::new(doh_url, core_protector.clone())
-                    .map_err(|e| KaisenError::InvalidConfig {
-                        reason: format!("invalid DoH URL '{doh_url}': {e}"),
-                    })?;
-                info!(doh = %doh_url, "using DoH for lazy GeoIP DNS resolution");
-                LazyDnsResolver::with_transport(Arc::new(doh))
-            } else {
-                LazyDnsResolver::new(core_protector.clone())
-            };
+            let resolver =
+                if let Some(doh_url) = active_doh_url {
+                    let doh = kaisen_proxy::DohClient::new(doh_url, core_protector.clone())
+                        .map_err(|e| KaisenError::InvalidConfig {
+                            reason: format!("invalid DoH URL '{doh_url}': {e}"),
+                        })?;
+                    info!(doh = %doh_url, "using DoH for lazy GeoIP DNS resolution");
+                    LazyDnsResolver::with_transport(Arc::new(doh))
+                } else {
+                    LazyDnsResolver::new(core_protector.clone())
+                };
             Some(Arc::new(resolver))
         } else {
             None
@@ -403,12 +404,14 @@ impl Drop for KaisenEngine {
 mod tests {
     use super::*;
     use crate::types::{PortForward, ProxyProfile, RoutingRuleConfig, RuleActionKind, RuleKind};
+    use kaisen_proxy::ProxyProtocol;
 
     fn sample_proxy(name: &str, host: &str, dialer: Option<&str>) -> ProxyProfile {
         ProxyProfile {
             name: name.to_string(),
             host: host.to_string(),
             port: 443,
+            protocol: ProxyProtocol::Http2,
             sni: None,
             username: None,
             password: None,
@@ -429,6 +432,7 @@ mod tests {
                 name: "home-router".to_string(),
                 host: "router.example.com".to_string(),
                 port: 443,
+                protocol: ProxyProtocol::Http2,
                 sni: None,
                 username: Some("admin".to_string()),
                 password: Some("secret".to_string()),
@@ -518,5 +522,29 @@ mod tests {
 
         let engine = KaisenEngine::new(cfg, None).unwrap();
         engine.stop();
+    }
+
+    #[test]
+    fn test_http3_proxy_profile_and_chaining_rules() {
+        // Standalone HTTP/3 profile and HTTP/2 exit chained over HTTP/3 entry should succeed.
+        let mut h3_entry = sample_proxy("jp-h3", "jp.example.com", None);
+        h3_entry.protocol = ProxyProtocol::Http3;
+        let h2_exit = sample_proxy("us-h2", "us.example.com", Some("jp-h3"));
+
+        let mut cfg = base_config();
+        cfg.default_proxy = None;
+        cfg.proxy_profiles = vec![h2_exit, h3_entry.clone()];
+        cfg.default_proxy_name = Some("us-h2".to_string());
+        let engine = KaisenEngine::new(cfg, None).unwrap();
+        engine.stop();
+
+        // HTTP/3 profile with dialer_proxy must be rejected (QUIC uses UDP).
+        let mut bad_h3 = sample_proxy("bad-h3", "us.example.com", Some("jp-h3"));
+        bad_h3.protocol = ProxyProtocol::Http3;
+        let mut bad_cfg = base_config();
+        bad_cfg.default_proxy = None;
+        bad_cfg.proxy_profiles = vec![h3_entry, bad_h3];
+        bad_cfg.default_proxy_name = Some("bad-h3".to_string());
+        assert!(KaisenEngine::new(bad_cfg, None).is_err());
     }
 }

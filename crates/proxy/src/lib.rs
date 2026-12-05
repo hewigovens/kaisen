@@ -1,10 +1,14 @@
 mod config;
 mod doh;
+pub mod h3;
 mod outbound;
 mod stream;
 
-pub use config::{H2ProxyConfig, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE};
+pub use config::{
+    H2ProxyConfig, ProxyProtocol, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE,
+};
 pub use doh::{DohClient, DohEndpoint};
+pub use h3::H3ProxyOutbound;
 pub use outbound::H2ProxyOutbound;
 
 /// Install `ring` as the process-level `rustls` `CryptoProvider` (idempotent).

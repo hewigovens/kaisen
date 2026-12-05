@@ -212,6 +212,25 @@ pub async fn connect_tcp_protected(
     Ok(stream)
 }
 
+/// Bind a non-blocking UDP socket and protect it against VPN routing loops
+/// before binding/sending. Used by `DirectOutbound` and QUIC (`H3ProxyOutbound`).
+pub fn bind_udp_protected(
+    is_ipv6: bool,
+    protector: Option<&dyn SocketProtector>,
+) -> io::Result<std::net::UdpSocket> {
+    let bind_addr: SocketAddr = if is_ipv6 {
+        "[::]:0".parse().unwrap()
+    } else {
+        "0.0.0.0:0".parse().unwrap()
+    };
+    let domain = if is_ipv6 { Domain::IPV6 } else { Domain::IPV4 };
+    let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_nonblocking(true)?;
+    protect_socket(&socket, is_ipv6, protector)?;
+    socket.bind(&bind_addr.into())?;
+    Ok(socket.into())
+}
+
 /// Direct outbound that connects straight to the resolved target address.
 pub struct DirectOutbound {
     name: String,
@@ -255,19 +274,8 @@ impl Outbound for DirectOutbound {
     }
 
     async fn dial_udp(&self, target: TargetAddr) -> io::Result<Box<dyn UdpSocketLike>> {
-        let bind_addr: SocketAddr = match &target {
-            TargetAddr::Ip(SocketAddr::V6(_)) => "[::]:0".parse().unwrap(),
-            _ => "0.0.0.0:0".parse().unwrap(),
-        };
-        let domain = match bind_addr {
-            SocketAddr::V4(_) => Domain::IPV4,
-            SocketAddr::V6(_) => Domain::IPV6,
-        };
-        let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
-        socket.set_nonblocking(true)?;
-        protect_socket(&socket, bind_addr.is_ipv6(), self.protector.as_deref())?;
-        socket.bind(&bind_addr.into())?;
-        let std_udp: std::net::UdpSocket = socket.into();
+        let is_ipv6 = matches!(&target, TargetAddr::Ip(SocketAddr::V6(_)));
+        let std_udp = bind_udp_protected(is_ipv6, self.protector.as_deref())?;
         let udp = UdpSocket::from_std(std_udp)?;
         Ok(Box::new(udp))
     }

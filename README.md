@@ -21,7 +21,7 @@ OS TUN (utun on iOS/macOS, tun on Android, Wintun on Windows)
 crates/vpn-core       smoltcp TCP stack, Fake-IP DNS (198.18.0.2), rule engine + KGEO GeoIP
    ├── crates/local-dev           10.7.0.0/24 -> 127.0.0.1:<port>
    ├── crates/tailscale-outbound  pure-Rust tailscale-rs (feature: native-tailscale)
-   └── crates/proxy-h2            multiplexed TLS + HTTP/2 CONNECT pool, chaining & DoH
+   └── crates/proxy               multiplexed HTTP/2 & HTTP/3 (QUIC) CONNECT pools, chaining & DoH
    │
    ▼
 crates/ffi-bridge     UniFFI proc-macro control plane (Swift + Kotlin) + PacketDevice start()
@@ -43,7 +43,7 @@ kaisen/
 │   └── geoip.bin               # Shared KGEO v1 binary GeoIP database (CN/JP, ~153 KiB)
 ├── crates/
 │   ├── vpn-core/               # smoltcp stack, Fake-IP DNS, rule engine + GeoIP, router, TUN
-│   ├── proxy-h2/               # HTTP/2 native CONNECT proxy client, chaining & RFC 8484 DoH
+│   ├── proxy/                  # HTTP/2 & HTTP/3 (QUIC) CONNECT proxy client, chaining & RFC 8484 DoH
 │   ├── local-dev/              # Localhost loopback & port-forward outbound
 │   ├── tailscale-outbound/     # Native tailscale-rs outbound (optional feature)
 │   ├── ffi-bridge/             # UniFFI bindings, KaisenEngine, proxy validator, ring-buffer logs

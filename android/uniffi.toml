@@ -1,2 +1,2 @@
-[bindings.kotlin]
+[crates.kaisen_ffi.bindings.kotlin]
 android = true

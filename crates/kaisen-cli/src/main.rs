@@ -12,7 +12,7 @@ fn print_usage() {
     eprintln!(
         "Kaisen (回線) CLI\n\n\
          Usage:\n\
-           kaisen probe-proxy [host:port]       Test HTTP/2 CONNECT proxy from .env\n\
+           kaisen probe-proxy [--h3] [host:port] Test HTTP/2 or HTTP/3 CONNECT proxy from .env\n\
            kaisen probe-doh <url> [domain]      Test RFC 8484 DoH over HTTP/2\n\
            kaisen probe-tailscale <host:port>   Test native tailscale-rs peer dial from .env\n\
            kaisen tunnel                        Run desktop TUN tunnel (macOS utun / Windows Wintun)\n"
@@ -32,7 +32,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
-        Some("probe-proxy") => probe_proxy::run(args.next()).await,
+        Some("probe-proxy") => {
+            let mut use_h3 = false;
+            let mut target = None;
+            for arg in args {
+                if arg == "--h3" || arg == "--quic" {
+                    use_h3 = true;
+                } else if target.is_none() {
+                    target = Some(arg);
+                }
+            }
+            probe_proxy::run(target, use_h3).await
+        }
         Some("probe-doh") => {
             let url = args
                 .next()

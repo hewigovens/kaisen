@@ -1,3 +1,4 @@
+use kaisen_proxy::ProxyProtocol;
 use kaisen_vpn_core::outbound::SocketProtector as CoreSocketProtector;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -12,15 +13,23 @@ pub enum KaisenError {
     RuntimeFailed { reason: String },
 }
 
+#[uniffi::remote(Enum)]
+pub enum ProxyProtocol {
+    Http2,
+    Http3,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ProxyProfile {
     pub name: String,
     pub host: String,
     pub port: u16,
+    pub protocol: ProxyProtocol,
     pub sni: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// Optional name of another `ProxyProfile` to dial through (HTTP/2 proxy-to-proxy chaining).
+    /// Optional name of another `ProxyProfile` to dial through (HTTP/2 proxy-to-proxy chaining;
+    /// not supported when `protocol == ProxyProtocol::Http3` since QUIC uses UDP).
     pub dialer_proxy: Option<String>,
     /// Optional DNS-over-HTTPS URL (e.g. `https://phus.lu/dns-query`).
     pub doh_url: Option<String>,
@@ -66,11 +75,12 @@ pub struct KaisenConfig {
     pub local_dev_ports: Vec<u16>,
     /// Optional port remappings (`virtual_port -> 127.0.0.1:local_port`).
     pub port_forwards: Vec<PortForward>,
-    /// Optional HTTP/2 proxy profile dedicated to Tailnet traffic (`100.64.0.0/10`, `*.ts.net`).
+    /// Optional HTTP proxy profile dedicated to Tailnet traffic (`100.64.0.0/10`, `*.ts.net`)
+    /// and Tailscale controlplane/DERP transport.
     pub tailnet_proxy: Option<ProxyProfile>,
-    /// Optional HTTP/2 proxy profile for general internet traffic.
+    /// Optional HTTP proxy profile for general internet traffic.
     pub default_proxy: Option<ProxyProfile>,
-    /// Additional named HTTP/2 proxy profiles (used for proxy chaining and per-rule routing).
+    /// Additional named HTTP proxy profiles (used for proxy chaining and per-rule routing).
     pub proxy_profiles: Vec<ProxyProfile>,
     /// Optional default proxy name in `proxy_profiles` (takes precedence over `default_proxy`).
     pub default_proxy_name: Option<String>,

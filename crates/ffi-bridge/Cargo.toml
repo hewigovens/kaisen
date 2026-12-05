@@ -20,7 +20,7 @@ required-features = ["bindgen-cli"]
 
 [dependencies]
 kaisen-local-dev.workspace = true
-kaisen-proxy-h2.workspace = true
+kaisen-proxy.workspace = true
 kaisen-tailscale-outbound = { workspace = true, optional = true }
 kaisen-vpn-core.workspace = true
 parking_lot.workspace = true

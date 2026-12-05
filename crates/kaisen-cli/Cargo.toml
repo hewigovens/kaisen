@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 kaisen-ffi = { path = "../ffi-bridge", features = ["native-tailscale"] }
-kaisen-proxy-h2.workspace = true
+kaisen-proxy.workspace = true
 kaisen-tailscale-outbound = { workspace = true, features = ["native-tailscale"] }
 kaisen-vpn-core.workspace = true
 tokio.workspace = true

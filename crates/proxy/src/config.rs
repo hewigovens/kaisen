@@ -4,6 +4,14 @@ use http::HeaderValue;
 use rustls::RootCertStore;
 use std::sync::Arc;
 
+/// Transport protocol for an HTTP `CONNECT` proxy profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ProxyProtocol {
+    #[default]
+    Http2,
+    Http3,
+}
+
 /// Flow-control window sizes for HTTP/2 streams and connections.
 pub const H2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024; // 2 MB
 pub const H2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024; // 4 MB

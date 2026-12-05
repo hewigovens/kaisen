@@ -5,6 +5,7 @@ mod types;
 
 pub use builder::validate_proxy_profile;
 pub use engine::KaisenEngine;
+pub use kaisen_proxy::ProxyProtocol;
 pub use types::{
     ConnectionEvent, DnsQueryEvent, KaisenConfig, KaisenError, PortForward, ProxyProfile,
     ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind, SocketProtector,
