@@ -18,6 +18,17 @@ struct SettingsTabView: View {
                             value: settings.onDemandSummaryText
                         )
                     }
+
+                    NavigationLink {
+                        CloudSyncSettingsView(manager: manager)
+                    } label: {
+                        SettingsRowLabel(
+                            icon: "icloud",
+                            color: .cyan,
+                            title: "iCloud Sync",
+                            value: manager.iCloudSyncEnabled ? "On" : "Off"
+                        )
+                    }
                 }
 
                 Section("Tailnet") {

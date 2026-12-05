@@ -286,8 +286,8 @@ struct KaisenProfileSettings: Codable, Equatable {
         return decoded
     }
 
-    func save() {
-        persistSecretsToKeychain()
+    func save(syncSecretsToiCloud: Bool = false) {
+        persistSecretsToKeychain(syncToiCloud: syncSecretsToiCloud)
         let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
         if let data = try? JSONEncoder().encode(redactedForStorage()) {
             defaults.set(data, forKey: KaisenConstants.settingsKey)
@@ -295,7 +295,7 @@ struct KaisenProfileSettings: Codable, Equatable {
     }
 
     func toProviderConfiguration() -> [String: Any] {
-        persistSecretsToKeychain()
+        persistSecretsToKeychain(syncToiCloud: false)
         guard let data = try? JSONEncoder().encode(redactedForStorage()) else {
             return [:]
         }
@@ -309,40 +309,51 @@ struct KaisenProfileSettings: Codable, Equatable {
         if let data = defaults.data(forKey: KaisenConstants.settingsKey),
            var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
         {
-            decoded.hydrateSecretsFromKeychain()
+            decoded.hydrateSecretsFromKeychain(includeiCloud: false)
             return decoded
         }
         if let data = config?[KaisenConstants.settingsKey] as? Data,
            var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
         {
-            decoded.hydrateSecretsFromKeychain()
+            decoded.hydrateSecretsFromKeychain(includeiCloud: false)
             return decoded
         }
         return .default
     }
 
-    private func persistSecretsToKeychain() {
-        KaisenKeychain.save(nativeTailscale.authKey, account: Self.tailscaleAuthKeyAccount)
+    func persistSecretsToKeychain(syncToiCloud: Bool = false) {
+        KaisenKeychain.save(
+            nativeTailscale.authKey,
+            account: Self.tailscaleAuthKeyAccount,
+            syncToiCloud: syncToiCloud
+        )
         for profile in proxyProfiles {
-            KaisenKeychain.save(profile.password, account: Self.proxyPasswordAccount(id: profile.id))
+            KaisenKeychain.save(
+                profile.password,
+                account: Self.proxyPasswordAccount(id: profile.id),
+                syncToiCloud: syncToiCloud
+            )
         }
     }
 
-    private mutating func hydrateSecretsFromKeychain() {
+    mutating func hydrateSecretsFromKeychain(includeiCloud: Bool = true) {
         if nativeTailscale.authKey.isEmpty,
-           let savedKey = KaisenKeychain.load(account: Self.tailscaleAuthKeyAccount)
+           let savedKey = KaisenKeychain.load(
+               account: Self.tailscaleAuthKeyAccount,
+               includeiCloud: includeiCloud
+           )
         {
             nativeTailscale.authKey = savedKey
         }
         for idx in proxyProfiles.indices where proxyProfiles[idx].password.isEmpty {
             let account = Self.proxyPasswordAccount(id: proxyProfiles[idx].id)
-            if let savedPass = KaisenKeychain.load(account: account) {
+            if let savedPass = KaisenKeychain.load(account: account, includeiCloud: includeiCloud) {
                 proxyProfiles[idx].password = savedPass
             }
         }
     }
 
-    private func redactedForStorage() -> KaisenProfileSettings {
+    func redactedForStorage() -> KaisenProfileSettings {
         var copy = self
         copy.nativeTailscale.authKey = ""
         for idx in copy.proxyProfiles.indices {

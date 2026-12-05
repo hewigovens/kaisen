@@ -1,0 +1,117 @@
+import Foundation
+
+/// Timestamped wrapper stored in `NSUbiquitousKeyValueStore` for last-write-wins sync.
+/// Secrets are stripped before encoding and mirrored separately via iCloud Keychain.
+private struct SyncedSettingsEnvelope: Codable {
+    let updatedAt: TimeInterval
+    let settings: KaisenProfileSettings
+}
+
+@MainActor
+final class CloudSyncManager {
+    private let kvs = NSUbiquitousKeyValueStore.default
+    private let localDefaults: UserDefaults
+    private var observer: NSObjectProtocol?
+    private let onRemoteSettings: (KaisenProfileSettings, Date) -> Void
+
+    init(onRemoteSettings: @escaping (KaisenProfileSettings, Date) -> Void) {
+        self.localDefaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
+        self.onRemoteSettings = onRemoteSettings
+
+        observer = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: kvs,
+            queue: .main
+        ) { [weak self] notification in
+            let keys = notification.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String]
+            guard keys == nil || keys?.contains(KaisenConstants.iCloudSettingsKey) == true else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.handleExternalChange()
+            }
+        }
+
+        if isEnabled {
+            kvs.synchronize()
+        }
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    var isEnabled: Bool {
+        get {
+            if localDefaults.object(forKey: KaisenConstants.iCloudSyncEnabledKey) == nil {
+                return true
+            }
+            return localDefaults.bool(forKey: KaisenConstants.iCloudSyncEnabledKey)
+        }
+        set {
+            localDefaults.set(newValue, forKey: KaisenConstants.iCloudSyncEnabledKey)
+            if newValue {
+                kvs.synchronize()
+            }
+        }
+    }
+
+    private var localUpdatedAt: TimeInterval {
+        get { localDefaults.double(forKey: KaisenConstants.settingsUpdatedAtKey) }
+        set { localDefaults.set(newValue, forKey: KaisenConstants.settingsUpdatedAtKey) }
+    }
+
+    /// Push local settings to iCloud KVS + iCloud Keychain.
+    @discardableResult
+    func push(_ settings: KaisenProfileSettings) -> Date? {
+        let now = Date()
+        localUpdatedAt = now.timeIntervalSince1970
+        guard isEnabled else { return nil }
+
+        settings.persistSecretsToKeychain(syncToiCloud: true)
+        let envelope = SyncedSettingsEnvelope(
+            updatedAt: now.timeIntervalSince1970,
+            settings: settings.redactedForStorage()
+        )
+        if let data = try? JSONEncoder().encode(envelope) {
+            kvs.set(data, forKey: KaisenConstants.iCloudSettingsKey)
+            kvs.synchronize()
+            return now
+        }
+        return nil
+    }
+
+    /// Pull remote iCloud settings if they are newer than our local copy.
+    func pullIfNewer() -> (KaisenProfileSettings, Date)? {
+        guard isEnabled,
+              let data = kvs.data(forKey: KaisenConstants.iCloudSettingsKey),
+              let envelope = try? JSONDecoder().decode(SyncedSettingsEnvelope.self, from: data),
+              envelope.updatedAt > localUpdatedAt
+        else { return nil }
+
+        var merged = envelope.settings
+        merged.hydrateSecretsFromKeychain(includeiCloud: true)
+        merged.save(syncSecretsToiCloud: false)
+        localUpdatedAt = envelope.updatedAt
+        return (merged, Date(timeIntervalSince1970: envelope.updatedAt))
+    }
+
+    /// Manual sync: pulls if remote is newer, otherwise pushes local config.
+    func syncNow(currentSettings: KaisenProfileSettings) -> (KaisenProfileSettings?, Date?) {
+        guard isEnabled else { return (nil, nil) }
+        kvs.synchronize()
+        if let (pulled, date) = pullIfNewer() {
+            return (pulled, date)
+        }
+        let pushedAt = push(currentSettings)
+        return (nil, pushedAt)
+    }
+
+    private func handleExternalChange() {
+        if let (merged, date) = pullIfNewer() {
+            onRemoteSettings(merged, date)
+        }
+    }
+}

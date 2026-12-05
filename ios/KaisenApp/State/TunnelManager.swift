@@ -10,10 +10,14 @@ final class TunnelManager {
     var settings: KaisenProfileSettings = .load()
     var stats: TunnelStatsPayload = .zero
     var lastError: String?
+    var iCloudSyncEnabled: Bool = true
+    var lastCloudSync: Date?
 
     @ObservationIgnored private var manager: NETunnelProviderManager?
     @ObservationIgnored private var statusObserver: NSObjectProtocol?
     @ObservationIgnored private var statsTimer: Timer?
+    @ObservationIgnored private var cloudSync: CloudSyncManager?
+    @ObservationIgnored private var isApplyingCloudUpdate = false
 
     init() {
         statusObserver = NotificationCenter.default.addObserver(
@@ -27,6 +31,15 @@ final class TunnelManager {
                 self?.updateStatsPolling()
                 WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
             }
+        }
+        let sync = CloudSyncManager { [weak self] remote, syncedAt in
+            guard let self else { return }
+            self.applyRemoteSettings(remote, syncedAt: syncedAt)
+        }
+        cloudSync = sync
+        iCloudSyncEnabled = sync.isEnabled
+        if let (remote, syncedAt) = sync.pullIfNewer() {
+            applyRemoteSettings(remote, syncedAt: syncedAt)
         }
         Task {
             await loadManager()
@@ -71,7 +84,37 @@ final class TunnelManager {
     }
 
     func saveSettings() {
-        settings.save()
+        guard !isApplyingCloudUpdate else { return }
+        settings.save(syncSecretsToiCloud: false)
+        if let syncedAt = cloudSync?.push(settings) {
+            lastCloudSync = syncedAt
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+    }
+
+    func setiCloudSyncEnabled(_ enabled: Bool) {
+        iCloudSyncEnabled = enabled
+        cloudSync?.isEnabled = enabled
+        if enabled {
+            syncWithiCloudNow()
+        }
+    }
+
+    func syncWithiCloudNow() {
+        guard let cloudSync else { return }
+        let (pulled, syncedAt) = cloudSync.syncNow(currentSettings: settings)
+        if let pulled, let syncedAt {
+            applyRemoteSettings(pulled, syncedAt: syncedAt)
+        } else if let syncedAt {
+            lastCloudSync = syncedAt
+        }
+    }
+
+    private func applyRemoteSettings(_ remote: KaisenProfileSettings, syncedAt: Date) {
+        isApplyingCloudUpdate = true
+        settings = remote
+        lastCloudSync = syncedAt
+        isApplyingCloudUpdate = false
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 

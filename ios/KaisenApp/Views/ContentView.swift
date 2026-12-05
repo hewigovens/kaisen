@@ -5,6 +5,7 @@ import SwiftUI
 enum MacSidebarItem: Hashable {
     case tunnel
     case onDemand
+    case cloudSync
     case proxy
     case rules
     case tailscale
@@ -41,6 +42,8 @@ struct ContentView: View {
 
                     sidebarRow("On Demand", icon: "bolt.shield", color: .mint)
                         .tag(MacSidebarItem.onDemand)
+                    sidebarRow("iCloud Sync", icon: "icloud", color: .cyan)
+                        .tag(MacSidebarItem.cloudSync)
                 }
 
                 Section("Routing") {
@@ -157,6 +160,8 @@ struct ContentView: View {
             TunnelDashboardView(manager: manager)
         case .onDemand:
             OnDemandSettingsView(settings: $manager.settings)
+        case .cloudSync:
+            CloudSyncSettingsView(manager: manager)
         case .proxy:
             ProxyProfilesListView(
                 profiles: $manager.settings.proxyProfiles,
