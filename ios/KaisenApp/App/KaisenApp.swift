@@ -32,7 +32,7 @@ struct KaisenApp: App {
             if !tunnelManager.settings.proxyProfiles.isEmpty {
                 Menu("HTTP Proxy: \(tunnelManager.settings.proxySummaryText)") {
                     Button {
-                        Task { await tunnelManager.selectProxyProfile(nil) }
+                        tunnelManager.selectProxyProfile(nil)
                     } label: {
                         if tunnelManager.settings.selectedProxyProfileID == nil {
                             Label("Off (Direct)", systemImage: "checkmark")
@@ -43,7 +43,7 @@ struct KaisenApp: App {
                     Divider()
                     ForEach(tunnelManager.settings.proxyProfiles) { proxy in
                         Button {
-                            Task { await tunnelManager.selectProxyProfile(proxy.id) }
+                            tunnelManager.selectProxyProfile(proxy.id)
                         } label: {
                             let label = "\(proxy.displayName) (\(proxy.protocolKind.shortLabel))"
                             if tunnelManager.settings.selectedProxyProfileID == proxy.id {

@@ -18,6 +18,21 @@ struct TunnelDashboardView: View {
     private var dashboardForm: some View {
         Form {
             statusSection
+            if manager.hasPendingSettingsChanges {
+                Section {
+                    HStack {
+                        Label("Settings changed", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Reconnect") {
+                            Task { await manager.reconnect() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+            }
             if let lockCmd = manager.stats.tailnetLockCommand, manager.status == .connected {
                 tailnetLockSection(command: lockCmd)
             }
@@ -165,7 +180,7 @@ struct TunnelDashboardView: View {
             } else {
                 Menu {
                     Button {
-                        Task { await manager.selectProxyProfile(nil) }
+                        manager.selectProxyProfile(nil)
                     } label: {
                         if manager.settings.selectedProxyProfileID == nil {
                             Label("Off (Direct)", systemImage: "checkmark")
@@ -176,7 +191,7 @@ struct TunnelDashboardView: View {
                     Divider()
                     ForEach(manager.settings.proxyProfiles) { profile in
                         Button {
-                            Task { await manager.selectProxyProfile(profile.id) }
+                            manager.selectProxyProfile(profile.id)
                         } label: {
                             let title = "\(profile.displayName) (\(profile.protocolKind.shortLabel))"
                             if manager.settings.selectedProxyProfileID == profile.id {

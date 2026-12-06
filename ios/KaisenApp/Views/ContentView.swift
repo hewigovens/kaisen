@@ -159,14 +159,14 @@ struct ContentView: View {
         case .tunnel:
             TunnelDashboardView(manager: manager)
         case .onDemand:
-            OnDemandSettingsView(settings: $manager.settings)
+            OnDemandSettingsView(
+                settings: $manager.settings,
+                isSystemOnDemandEnabled: manager.systemOnDemandEnabled
+            )
         case .cloudSync:
             CloudSyncSettingsView(manager: manager)
         case .proxy:
-            ProxyProfilesListView(
-                profiles: $manager.settings.proxyProfiles,
-                selectedProfileID: $manager.settings.selectedProxyProfileID
-            )
+            ProxyProfilesListView(manager: manager)
         case .rules:
             RoutingRulesView(settings: $manager.settings)
         case .tailscale:

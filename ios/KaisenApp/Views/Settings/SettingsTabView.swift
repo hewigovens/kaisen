@@ -9,13 +9,16 @@ struct SettingsTabView: View {
             List {
                 Section("Connection") {
                     NavigationLink {
-                        OnDemandSettingsView(settings: $settings)
+                        OnDemandSettingsView(
+                            settings: $settings,
+                            isSystemOnDemandEnabled: manager.systemOnDemandEnabled
+                        )
                     } label: {
                         SettingsRowLabel(
                             icon: "bolt.shield",
                             color: .mint,
                             title: "On Demand",
-                            value: settings.onDemandSummaryText
+                            value: manager.onDemandDisplaySummary
                         )
                     }
 
@@ -49,10 +52,7 @@ struct SettingsTabView: View {
 
                 Section("Proxy") {
                     NavigationLink {
-                        ProxyProfilesListView(
-                            profiles: $settings.proxyProfiles,
-                            selectedProfileID: $settings.selectedProxyProfileID
-                        )
+                        ProxyProfilesListView(manager: manager)
                     } label: {
                         SettingsRowLabel(
                             icon: "globe",

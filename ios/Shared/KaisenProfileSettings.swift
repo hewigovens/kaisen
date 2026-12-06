@@ -117,7 +117,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
     func toFfiProfile(nameByID: [UUID: String]) -> ProxyProfile {
         let trimmedDoh = dohURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return ProxyProfile(
-            name: displayName,
+            name: nameByID[id]!,
             host: host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: port,
             protocol: protocolKind,
@@ -314,11 +314,23 @@ struct KaisenProfileSettings: Codable, Equatable {
         return parts.isEmpty ? "Default" : parts.joined(separator: " · ")
     }
 
-    var onDemandSummaryText: String {
+    func onDemandSummaryText(systemEnabled: Bool) -> String {
         guard connectOnDemand else { return "Off" }
+        guard systemEnabled else { return "Paused" }
         let ssids = trustedSSIDs.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if ssids.isEmpty { return "On" }
-        return "On · \(ssids.count) Wi-Fi"
+        return ssids.isEmpty ? "On" : "On · \(ssids.count) Wi-Fi"
+    }
+
+    @discardableResult
+    mutating func removeProxyProfiles(ids: Set<UUID>) -> Bool {
+        let wasSelected = selectedProxyProfileID.map { ids.contains($0) } ?? false
+        proxyProfiles.removeAll { ids.contains($0.id) }
+        for idx in proxyProfiles.indices {
+            if let dialer = proxyProfiles[idx].dialerProxyID, ids.contains(dialer) {
+                proxyProfiles[idx].dialerProxyID = nil
+            }
+        }
+        return wasSelected
     }
 
     static let `default` = KaisenProfileSettings(
@@ -340,7 +352,8 @@ struct KaisenProfileSettings: Codable, Equatable {
         else {
             return .default
         }
-        decoded.hydrateSecretsFromKeychain()
+        let syncEnabled = defaults.bool(forKey: KaisenConstants.iCloudSyncEnabledKey)
+        try? decoded.hydrateSecretsFromKeychain(scope: syncEnabled ? .localThenCloud : .localOnly)
         return decoded
     }
 
@@ -360,21 +373,19 @@ struct KaisenProfileSettings: Codable, Equatable {
         return [KaisenConstants.settingsKey: data]
     }
 
-    static func fromProviderConfiguration(_ config: [String: Any]?) -> KaisenProfileSettings {
+    static func fromProviderConfiguration(_ config: [String: Any]?) throws -> KaisenProfileSettings {
         // Prefer the App Group UserDefaults copy so On Demand restarts pick up edits
         // made since the last manual connect; fall back to providerConfiguration.
         let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
-        if let data = defaults.data(forKey: KaisenConstants.settingsKey),
-           var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
-        {
-            decoded.hydrateSecretsFromKeychain(includeiCloud: false)
-            return decoded
-        }
-        if let data = config?[KaisenConstants.settingsKey] as? Data,
-           var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
-        {
-            decoded.hydrateSecretsFromKeychain(includeiCloud: false)
-            return decoded
+        let candidates = [
+            defaults.data(forKey: KaisenConstants.settingsKey),
+            config?[KaisenConstants.settingsKey] as? Data,
+        ]
+        for case let data? in candidates {
+            if var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data) {
+                try decoded.hydrateSecretsFromKeychain(scope: .localOnly)
+                return decoded
+            }
         }
         return .default
     }
@@ -394,18 +405,33 @@ struct KaisenProfileSettings: Codable, Equatable {
         }
     }
 
-    mutating func hydrateSecretsFromKeychain(includeiCloud: Bool = true) {
+    static func deleteKeychainSecret(forProfileID id: UUID, deleteFromiCloud: Bool = false) {
+        KaisenKeychain.delete(
+            account: proxyPasswordAccount(id: id),
+            deleteFromiCloud: deleteFromiCloud
+        )
+    }
+
+    static func deleteCloudTailscaleAuthKey() {
+        KaisenKeychain.deleteFromiCloudOnly(account: tailscaleAuthKeyAccount)
+    }
+
+    func deleteCloudSecrets() {
+        KaisenKeychain.deleteFromiCloudOnly(account: Self.tailscaleAuthKeyAccount)
+        for profile in proxyProfiles {
+            KaisenKeychain.deleteFromiCloudOnly(account: Self.proxyPasswordAccount(id: profile.id))
+        }
+    }
+
+    mutating func hydrateSecretsFromKeychain(scope: KaisenKeychain.Scope = .localThenCloud) throws {
         if nativeTailscale.authKey.isEmpty,
-           let savedKey = KaisenKeychain.load(
-               account: Self.tailscaleAuthKeyAccount,
-               includeiCloud: includeiCloud
-           )
+           let savedKey = try KaisenKeychain.load(account: Self.tailscaleAuthKeyAccount, scope: scope)
         {
             nativeTailscale.authKey = savedKey
         }
         for idx in proxyProfiles.indices where proxyProfiles[idx].password.isEmpty {
             let account = Self.proxyPasswordAccount(id: proxyProfiles[idx].id)
-            if let savedPass = KaisenKeychain.load(account: account, includeiCloud: includeiCloud) {
+            if let savedPass = try KaisenKeychain.load(account: account, scope: scope) {
                 proxyProfiles[idx].password = savedPass
             }
         }
@@ -420,3 +446,26 @@ struct KaisenProfileSettings: Codable, Equatable {
         return copy
     }
 }
+
+#if !KAISEN_WIDGET
+extension Array where Element == StoredProxyProfile {
+    /// Builds deterministic, collision-free FFI profile names so duplicate display names
+    /// (e.g. two blank-named profiles for the same host) never fail core config validation.
+    func uniqueFfiNames() -> [UUID: String] {
+        var result: [UUID: String] = [:]
+        var used: Set<String> = []
+        for profile in self {
+            let base = profile.displayName
+            var candidate = base
+            var suffix = 2
+            while used.contains(candidate) {
+                candidate = "\(base) (\(suffix))"
+                suffix += 1
+            }
+            used.insert(candidate)
+            result[profile.id] = candidate
+        }
+        return result
+    }
+}
+#endif

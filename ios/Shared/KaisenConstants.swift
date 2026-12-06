@@ -19,4 +19,20 @@ enum KaisenConstants {
     static let tunnelIPv4SubnetMask = "255.254.0.0"
     static let localDevTunnelAddress = "10.7.0.2"
     static let localDevPeerAddress = "10.7.0.1"
+
+    static var sharedDefaults: UserDefaults? {
+        UserDefaults(suiteName: appGroupID)
+    }
+
+    static func loadLastError() -> String? {
+        sharedDefaults?.string(forKey: lastErrorKey)
+    }
+
+    static func saveLastError(_ message: String?) {
+        if let message, !message.isEmpty {
+            sharedDefaults?.set(message, forKey: lastErrorKey)
+        } else {
+            sharedDefaults?.removeObject(forKey: lastErrorKey)
+        }
+    }
 }

@@ -89,10 +89,16 @@ final class CloudSyncManager {
         else { return nil }
 
         var merged = envelope.settings
-        merged.hydrateSecretsFromKeychain(includeiCloud: true)
+        try? merged.hydrateSecretsFromKeychain(scope: .cloudThenLocal)
         merged.save(syncSecretsToiCloud: false)
         localUpdatedAt = envelope.updatedAt
         return (merged, Date(timeIntervalSince1970: envelope.updatedAt))
+    }
+
+    func clearCloudData(for settings: KaisenProfileSettings) {
+        kvs.removeObject(forKey: KaisenConstants.iCloudSettingsKey)
+        kvs.synchronize()
+        settings.deleteCloudSecrets()
     }
 
     /// Manual sync: pulls if remote is newer, otherwise pushes local config.

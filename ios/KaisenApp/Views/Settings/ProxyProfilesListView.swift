@@ -1,17 +1,24 @@
 import SwiftUI
 
 struct ProxyProfilesListView: View {
-    @Binding var profiles: [StoredProxyProfile]
-    @Binding var selectedProfileID: UUID?
+    @Bindable var manager: TunnelManager
     @State private var addingProfile: StoredProxyProfile?
     @State private var probing = false
     @State private var probeResults: [UUID: ProxyValidationResult] = [:]
+
+    private var profiles: [StoredProxyProfile] {
+        manager.settings.proxyProfiles
+    }
+
+    private var selectedProfileID: UUID? {
+        manager.settings.selectedProxyProfileID
+    }
 
     var body: some View {
         Form {
             Section {
                 Button {
-                    selectedProfileID = nil
+                    manager.selectProxyProfile(nil)
                 } label: {
                     HStack {
                         Text("Off (Direct)")
@@ -29,10 +36,10 @@ struct ProxyProfilesListView: View {
             }
 
             Section("Profiles") {
-                ForEach($profiles) { $profile in
+                ForEach($manager.settings.proxyProfiles) { $profile in
                     HStack(spacing: 12) {
                         Button {
-                            selectedProfileID = profile.id
+                            manager.selectProxyProfile(profile.id)
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -65,24 +72,16 @@ struct ProxyProfilesListView: View {
                     }
                     .contextMenu {
                         Button("Select") {
-                            selectedProfileID = profile.id
+                            manager.selectProxyProfile(profile.id)
                         }
                         Button("Delete", role: .destructive) {
-                            deleteProfile(id: profile.id)
+                            manager.deleteProxyProfiles(ids: [profile.id])
                         }
                     }
                 }
                 .onDelete { offsets in
                     let deletedIDs = Set(offsets.map { profiles[$0].id })
-                    profiles.remove(atOffsets: offsets)
-                    for idx in profiles.indices {
-                        if let dialer = profiles[idx].dialerProxyID, deletedIDs.contains(dialer) {
-                            profiles[idx].dialerProxyID = nil
-                        }
-                    }
-                    if let sel = selectedProfileID, deletedIDs.contains(sel) {
-                        selectedProfileID = profiles.first?.id
-                    }
+                    manager.deleteProxyProfiles(ids: deletedIDs)
                 }
 
                 Button {
@@ -113,9 +112,9 @@ struct ProxyProfilesListView: View {
         }
         .sheet(item: $addingProfile) { draft in
             NewProxyProfileSheet(draft: draft, allProfiles: profiles) { created in
-                profiles.append(created)
+                manager.settings.proxyProfiles.append(created)
                 if selectedProfileID == nil {
-                    selectedProfileID = created.id
+                    manager.selectProxyProfile(created.id)
                 }
             }
         }
@@ -145,7 +144,7 @@ struct ProxyProfilesListView: View {
         probeResults = [:]
 
         Task {
-            let nameByID = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, $0.displayName) })
+            let nameByID = snapshot.uniqueFfiNames()
             let ffiAll = snapshot.map { $0.toFfiProfile(nameByID: nameByID) }
             await withTaskGroup(of: (UUID, ProxyValidationResult).self) { group in
                 for item in snapshot {
@@ -163,10 +162,10 @@ struct ProxyProfilesListView: View {
                 for await (id, res) in group {
                     await MainActor.run {
                         probeResults[id] = res
-                        if res.ok, let idx = profiles.firstIndex(where: { $0.id == id }),
-                           profiles[idx].protocolKind != res.resolvedProtocol
+                        if res.ok, let idx = manager.settings.proxyProfiles.firstIndex(where: { $0.id == id }),
+                           manager.settings.proxyProfiles[idx].protocolKind != res.resolvedProtocol
                         {
-                            profiles[idx].protocolKind = res.resolvedProtocol
+                            manager.settings.proxyProfiles[idx].protocolKind = res.resolvedProtocol
                         }
                     }
                 }
@@ -186,15 +185,5 @@ struct ProxyProfilesListView: View {
             return "\(base) · via \(dialer.displayName)"
         }
         return base
-    }
-
-    private func deleteProfile(id: UUID) {
-        profiles.removeAll { $0.id == id }
-        for idx in profiles.indices where profiles[idx].dialerProxyID == id {
-            profiles[idx].dialerProxyID = nil
-        }
-        if selectedProfileID == id {
-            selectedProfileID = profiles.first?.id
-        }
     }
 }

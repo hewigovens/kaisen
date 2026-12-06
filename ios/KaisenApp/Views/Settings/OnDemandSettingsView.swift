@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OnDemandSettingsView: View {
     @Binding var settings: KaisenProfileSettings
+    let isSystemOnDemandEnabled: Bool
     @State private var newSSID: String = ""
 
     var body: some View {
@@ -10,7 +11,11 @@ struct OnDemandSettingsView: View {
                 Toggle("Connect On Demand", isOn: $settings.connectOnDemand)
                     .toggleStyle(.switch)
             } footer: {
-                Text("Automatically start and reconnect the tunnel after network changes, sleep, or device restarts.")
+                if settings.connectOnDemand && !isSystemOnDemandEnabled {
+                    Text("Paused after manual disconnect. Connect again to re-arm On Demand.")
+                } else {
+                    Text("Automatically start and reconnect the tunnel after network changes, sleep, or device restarts.")
+                }
             }
 
             Section {

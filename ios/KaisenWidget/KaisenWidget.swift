@@ -52,7 +52,7 @@ struct ToggleTunnelIntent: AppIntent {
             WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
             return .result()
         } catch {
-            TunnelControl.saveLastError(error.localizedDescription)
+            KaisenConstants.saveLastError(error.localizedDescription)
             WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
             throw error
         }
@@ -140,11 +140,14 @@ struct KaisenTimelineProvider: TimelineProvider {
         let errorMessage: String?
         do {
             manager = try await TunnelControl.loadManager()
-            errorMessage = TunnelControl.loadLastError()
+            errorMessage = KaisenConstants.loadLastError()
         } catch {
             manager = nil
             errorMessage = error.localizedDescription
         }
+        let onDemandSummary = settings.onDemandSummaryText(
+            systemEnabled: manager?.isOnDemandEnabled == true
+        )
         return KaisenWidgetEntry(
             date: .now,
             status: manager?.connection.status ?? .disconnected,
@@ -152,7 +155,7 @@ struct KaisenTimelineProvider: TimelineProvider {
             lastError: errorMessage,
             proxySummary: settings.proxySummaryText,
             tailscaleSummary: settings.nativeTailscale.summaryText,
-            onDemandSummary: settings.onDemandSummaryText
+            onDemandSummary: onDemandSummary
         )
     }
 }

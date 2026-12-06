@@ -15,22 +15,6 @@ enum TunnelControlError: LocalizedError {
 
 /// Shared VPN lifecycle & error persistence helpers used by both KaisenApp and KaisenWidget.
 enum TunnelControl {
-    private static var sharedDefaults: UserDefaults? {
-        UserDefaults(suiteName: KaisenConstants.appGroupID)
-    }
-
-    static func loadLastError() -> String? {
-        sharedDefaults?.string(forKey: KaisenConstants.lastErrorKey)
-    }
-
-    static func saveLastError(_ message: String?) {
-        if let message, !message.isEmpty {
-            sharedDefaults?.set(message, forKey: KaisenConstants.lastErrorKey)
-        } else {
-            sharedDefaults?.removeObject(forKey: KaisenConstants.lastErrorKey)
-        }
-    }
-
     static func loadManager() async throws -> NETunnelProviderManager? {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
         return managers.first {
@@ -61,6 +45,9 @@ enum TunnelControl {
         settings: KaisenProfileSettings,
         updateProtocol: Bool
     ) async throws {
+        if manager.protocolConfiguration != nil {
+            try? await manager.loadFromPreferences()
+        }
         if updateProtocol {
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = KaisenConstants.tunnelBundleID
@@ -77,18 +64,27 @@ enum TunnelControl {
         try await manager.saveToPreferences()
         try await manager.loadFromPreferences()
         try manager.connection.startVPNTunnel()
-        saveLastError(nil)
+        KaisenConstants.saveLastError(nil)
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
     static func stop(manager: NETunnelProviderManager) async throws {
+        try? await manager.loadFromPreferences()
+        var saveError: Error?
+        defer {
+            manager.connection.stopVPNTunnel()
+            KaisenConstants.saveLastError(saveError?.localizedDescription)
+            WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+        }
         if manager.isOnDemandEnabled {
             manager.isOnDemandEnabled = false
-            try await manager.saveToPreferences()
-            try await manager.loadFromPreferences()
+            do {
+                try await manager.saveToPreferences()
+                try await manager.loadFromPreferences()
+            } catch {
+                saveError = error
+                throw error
+            }
         }
-        manager.connection.stopVPNTunnel()
-        saveLastError(nil)
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 }

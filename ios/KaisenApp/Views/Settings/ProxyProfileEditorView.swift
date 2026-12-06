@@ -218,7 +218,11 @@ struct ProxyProfileFieldsForm: View {
             let validOthers = others.filter {
                 !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
-            let nameByID = Dictionary(uniqueKeysWithValues: validOthers.map { ($0.id, $0.displayName) })
+            var allForNaming = validOthers
+            if !allForNaming.contains(where: { $0.id == current.id }) {
+                allForNaming.append(current)
+            }
+            let nameByID = allForNaming.uniqueFfiNames()
             let ffiOthers = validOthers.map { $0.toFfiProfile(nameByID: nameByID) }
             let ffiTarget = current.toFfiProfile(nameByID: nameByID)
             let result = validateProxy(profile: ffiTarget, allProfiles: ffiOthers)

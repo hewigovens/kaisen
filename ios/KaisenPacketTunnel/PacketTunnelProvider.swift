@@ -8,10 +8,25 @@ import UIKit
 import os.log
 import WidgetKit
 
+private enum PacketTunnelError: LocalizedError {
+    case missingTunnelFileDescriptor
+    case engineStopped(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingTunnelFileDescriptor:
+            return "Unable to resolve utun file descriptor"
+        case .engineStopped(let reason):
+            return reason
+        }
+    }
+}
+
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let logger = Logger(subsystem: KaisenConstants.tunnelBundleID, category: "PacketTunnel")
     private var engine: KaisenEngine?
     private var pathMonitor: NWPathMonitor?
+    private var engineMonitorTimer: DispatchSourceTimer?
     private let monitorQueue = DispatchQueue(label: "dev.hewig.kaisen.pathmonitor")
 
     override func startTunnel(
@@ -19,24 +34,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler: @escaping (Error?) -> Void
     ) {
         let protocolConfig = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
-        let settings = KaisenProfileSettings.fromProviderConfiguration(protocolConfig)
+        let settings: KaisenProfileSettings
+        do {
+            settings = try KaisenProfileSettings.fromProviderConfiguration(protocolConfig)
+        } catch {
+            recordFailure(error, stage: "Failed to load tunnel secrets", persistLogs: true)
+            completionHandler(error)
+            return
+        }
         let networkSettings = buildNetworkSettings(settings: settings)
 
         setTunnelNetworkSettings(networkSettings) { [weak self] error in
             guard let self else { return }
             if let error {
-                self.logger.error("Failed to apply tunnel network settings: \(error.localizedDescription)")
+                self.recordFailure(error, stage: "Failed to apply tunnel network settings")
                 completionHandler(error)
                 return
             }
 
             guard let tunFd = self.resolveTunnelFileDescriptor() else {
-                let fdError = NSError(
-                    domain: KaisenConstants.tunnelBundleID,
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Unable to resolve utun file descriptor"]
-                )
-                self.logger.error("Unable to resolve utun file descriptor")
+                let fdError = PacketTunnelError.missingTunnelFileDescriptor
+                self.recordFailure(fdError, stage: "Failed to resolve tunnel fd")
                 completionHandler(fdError)
                 return
             }
@@ -46,15 +64,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let engine = try KaisenEngine(config: kaisenConfig, protector: nil)
                 try engine.start(tunFd: tunFd)
                 self.engine = engine
+                KaisenConstants.saveLastError(nil)
                 self.startPathMonitor()
+                self.startEngineMonitor()
                 self.logger.info("KaisenEngine started on utun fd=\(tunFd)")
                 completionHandler(nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
                 }
             } catch {
-                self.logger.error("Failed to start KaisenEngine: \(error.localizedDescription)")
-                self.persistLogsSnapshot(extraLine: "PacketTunnel start failed: \(error.localizedDescription)")
+                self.recordFailure(error, stage: "Failed to start KaisenEngine", persistLogs: true)
                 completionHandler(error)
             }
         }
@@ -66,12 +85,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         logger.info("Stopping KaisenEngine (reason=\(reason.rawValue))")
         persistLogsSnapshot(extraLine: "PacketTunnel stopped (reason=\(reason.rawValue))")
+        engineMonitorTimer?.cancel()
+        engineMonitorTimer = nil
         pathMonitor?.cancel()
         pathMonitor = nil
         engine?.stop()
         engine = nil
         completionHandler()
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+    }
+
+    override func wake() {
+        super.wake()
+        engine?.onNetworkChanged()
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -144,6 +170,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    private func recordFailure(_ error: Error, stage: String, persistLogs: Bool = false) {
+        let message = error.localizedDescription
+        logger.error("\(stage): \(message)")
+        if persistLogs {
+            persistLogsSnapshot(extraLine: "\(stage): \(message)")
+        }
+        KaisenConstants.saveLastError(message)
+        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
+    }
+
     private func sharedLogURL() -> URL? {
         FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
@@ -182,6 +218,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         ]
         tunnelSettings.ipv4Settings = ipv4
 
+        let ipv6 = NEIPv6Settings(addresses: ["fd00::1"], networkPrefixLengths: [64])
+        ipv6.includedRoutes = [NEIPv6Route.default()]
+        tunnelSettings.ipv6Settings = ipv6
+
         let dns = NEDNSSettings(servers: [KaisenConstants.virtualDNSAddress])
         dns.matchDomains = [""]
         tunnelSettings.dnsSettings = dns
@@ -193,10 +233,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let validProfiles = settings.proxyProfiles.filter {
             !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        let nameByID = Dictionary(uniqueKeysWithValues: validProfiles.map { ($0.id, $0.displayName) })
+        let nameByID = validProfiles.uniqueFfiNames()
         let ffiProfiles = validProfiles.map { $0.toFfiProfile(nameByID: nameByID) }
 
-        let defaultProxyName = settings.activeProxyProfile?.displayName
+        let defaultProxyName = settings.activeProxyProfile.flatMap { nameByID[$0.id] }
 
         var rules: [RoutingRuleConfig] = []
         if settings.bypassCN {
@@ -285,11 +325,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func startPathMonitor() {
         let monitor = NWPathMonitor()
+        var isInitial = true
         monitor.pathUpdateHandler = { [weak self] _ in
+            if isInitial {
+                isInitial = false
+                return
+            }
             self?.engine?.onNetworkChanged()
         }
         monitor.start(queue: monitorQueue)
         pathMonitor = monitor
+    }
+
+    private func startEngineMonitor() {
+        engineMonitorTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: monitorQueue)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self, let engine = self.engine else { return }
+            guard !engine.isRunning() else { return }
+            self.engineMonitorTimer?.cancel()
+            self.engineMonitorTimer = nil
+            let reason = engine.lastError() ?? "Tunnel loop stopped unexpectedly"
+            let err = PacketTunnelError.engineStopped(reason)
+            self.recordFailure(err, stage: "KaisenEngine stopped unexpectedly", persistLogs: true)
+            self.cancelTunnelWithError(err)
+        }
+        timer.resume()
+        engineMonitorTimer = timer
     }
 
     /// Extract the underlying `utun` file descriptor from `NEPacketTunnelFlow`.
