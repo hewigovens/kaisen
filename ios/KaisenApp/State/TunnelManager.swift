@@ -10,7 +10,7 @@ final class TunnelManager {
     var settings: KaisenProfileSettings = .load()
     var stats: TunnelStatsPayload = .zero
     var lastError: String?
-    var iCloudSyncEnabled: Bool = true
+    var iCloudSyncEnabled: Bool = false
     var lastCloudSync: Date?
 
     @ObservationIgnored private var manager: NETunnelProviderManager?

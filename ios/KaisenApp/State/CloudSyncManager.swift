@@ -45,10 +45,7 @@ final class CloudSyncManager {
 
     var isEnabled: Bool {
         get {
-            if localDefaults.object(forKey: KaisenConstants.iCloudSyncEnabledKey) == nil {
-                return true
-            }
-            return localDefaults.bool(forKey: KaisenConstants.iCloudSyncEnabledKey)
+            localDefaults.bool(forKey: KaisenConstants.iCloudSyncEnabledKey)
         }
         set {
             localDefaults.set(newValue, forKey: KaisenConstants.iCloudSyncEnabledKey)
