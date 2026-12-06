@@ -120,7 +120,7 @@ To sign release APKs with your own keystore, create a gitignored `android/keysto
 Kaisen does not collect, store, or transmit any personal data, analytics, crash reports, or browsing history to the developer or any third party.
 
 - **Local-first configuration & optional iCloud Sync:** Proxy profiles, routing rules, and settings are stored on-device (Apple Keychain / App Group `UserDefaults` on iOS & macOS; Android Keystore / `SharedPreferences` on Android). On iOS & macOS, you can optionally opt in to **iCloud Sync** (off by default) to sync settings across your own Apple devices via your private iCloud Key-Value Store and end-to-end encrypted iCloud Keychain; the developer has no access to this data.
-- **User-controlled traffic:** Network traffic is routed solely according to your own rules (local loopback, your own Tailscale tailnet, or your own HTTP/2 or HTTP/3 proxy servers).
+- **User-controlled traffic:** Network traffic is routed solely according to your own rules (local loopback, your own Tailscale tailnet, or your own HTTP/2 or HTTP/3 proxy servers). When GeoIP or IP CIDR rules are enabled without a configured DoH URL, Kaisen resolves hostnames via a plaintext UDP/53 lookup to `1.1.1.1` outside the tunnel to evaluate those rules; configure a DoH URL on your proxy profile to keep rule-evaluation lookups encrypted.
 - **On-device diagnostics:** Debug logs and recent connection counters remain in memory / local device storage and are never uploaded.
 
 ## Contributing

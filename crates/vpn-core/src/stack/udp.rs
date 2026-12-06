@@ -1,10 +1,10 @@
 use super::packet::{build_ip_udp_packet, TcpFlowKey};
-use crate::dns::{is_fake_ip, DnsDispatcher};
+use crate::dns::DnsDispatcher;
 use crate::router::Router;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::trace;
 
@@ -13,6 +13,14 @@ const MAX_UDP_SESSIONS: usize = 64;
 const UDP_SESSION_QUEUE: usize = 32;
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const UDP_RECV_BUF_SIZE: usize = 2048;
+/// Max UDP payload sizes that fit within the TUN MTU without fragmentation (IPv4: 20+8, IPv6: 40+8).
+const MAX_IPV4_UDP_PAYLOAD: usize = super::device::MTU - 28;
+const MAX_IPV6_UDP_PAYLOAD: usize = super::device::MTU - 48;
+
+struct UdpSessionEntry {
+    tx: mpsc::Sender<Vec<u8>>,
+    last_active: Instant,
+}
 
 /// Bounded per-flow UDP relay for non-DNS datagrams routed through `Router` + `Outbound::dial_udp`.
 ///
@@ -23,7 +31,7 @@ pub(super) struct UdpRelay {
     router: Arc<Router>,
     dns: Arc<DnsDispatcher>,
     reply_tx: mpsc::Sender<Vec<u8>>,
-    sessions: HashMap<TcpFlowKey, mpsc::Sender<Vec<u8>>>,
+    sessions: HashMap<TcpFlowKey, UdpSessionEntry>,
 }
 
 impl UdpRelay {
@@ -44,11 +52,18 @@ impl UdpRelay {
         if is_multicast_or_broadcast(flow.dst_ip) {
             return;
         }
+        let now = Instant::now();
 
-        if let Some(tx) = self.sessions.get(&flow) {
-            match tx.try_send(payload) {
-                Ok(()) => return,
-                Err(mpsc::error::TrySendError::Full(_)) => return,
+        if let Some(entry) = self.sessions.get_mut(&flow) {
+            match entry.tx.try_send(payload) {
+                Ok(()) => {
+                    entry.last_active = now;
+                    return;
+                }
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    entry.last_active = now;
+                    return;
+                }
                 Err(mpsc::error::TrySendError::Closed(returned)) => {
                     payload = returned;
                     self.sessions.remove(&flow);
@@ -57,25 +72,34 @@ impl UdpRelay {
         }
 
         if self.sessions.len() >= MAX_UDP_SESSIONS {
-            self.sessions.retain(|_, tx| !tx.is_closed());
+            self.sessions.retain(|_, entry| !entry.tx.is_closed());
             if self.sessions.len() >= MAX_UDP_SESSIONS {
-                trace!(dst = %flow.dst_ip, port = flow.dst_port, "UDP session table full; dropping datagram");
-                return;
+                if let Some((&oldest_key, _)) =
+                    self.sessions.iter().min_by_key(|(_, e)| e.last_active)
+                {
+                    self.sessions.remove(&oldest_key);
+                }
             }
         }
 
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(UDP_SESSION_QUEUE);
         let _ = tx.try_send(payload);
-        self.sessions.insert(flow, tx);
+        self.sessions.insert(
+            flow,
+            UdpSessionEntry {
+                tx,
+                last_active: now,
+            },
+        );
 
         let router = Arc::clone(&self.router);
         let dns = Arc::clone(&self.dns);
         let reply_tx = self.reply_tx.clone();
 
         tokio::spawn(async move {
-            let resolved_domain = match flow.dst_ip {
-                IpAddr::V4(v4) if is_fake_ip(flow.dst_ip) => dns.pool().lookup_domain(v4),
-                _ => None,
+            let Ok(resolved_domain) = dns.pool().resolve_dst_ip(flow.dst_ip) else {
+                trace!(dst = %flow.dst_ip, port = flow.dst_port, "dropping unmapped Fake-IP UDP flow");
+                return;
             };
 
             let Some((_kind, outbound, target)) = router
@@ -99,6 +123,10 @@ impl UdpRelay {
             };
 
             let mut recv_buf = vec![0u8; UDP_RECV_BUF_SIZE];
+            let max_payload = match flow.src_ip {
+                IpAddr::V4(_) => MAX_IPV4_UDP_PAYLOAD,
+                IpAddr::V6(_) => MAX_IPV6_UDP_PAYLOAD,
+            };
             loop {
                 tokio::select! {
                     maybe_pkt = rx.recv() => {
@@ -111,6 +139,10 @@ impl UdpRelay {
                         match recv_res {
                             Ok(Ok((0, _))) => continue,
                             Ok(Ok((n, _peer))) => {
+                                if n > max_payload {
+                                    trace!(bytes = n, max = max_payload, "dropping oversized UDP reply");
+                                    continue;
+                                }
                                 if let Some(reply_pkt) = build_ip_udp_packet(
                                     flow.dst_ip,
                                     flow.dst_port,
@@ -239,6 +271,6 @@ mod tests {
         relay.dispatch(flow, b"quic-init".to_vec());
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Session task exited cleanly so its channel is closed.
-        assert!(relay.sessions.get(&flow).is_some_and(|tx| tx.is_closed()));
+        assert!(relay.sessions.get(&flow).is_some_and(|e| e.tx.is_closed()));
     }
 }

@@ -1,6 +1,7 @@
 use crate::config::{
     H2ProxyConfig, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE,
 };
+use crate::pool::SessionPool;
 use crate::stream::H2TunnelStream;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -12,16 +13,9 @@ use kaisen_vpn_core::outbound::{
 use rustls::RootCertStore;
 use rustls_pki_types::ServerName;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 use tracing::{debug, info, warn};
-
-struct PooledH2 {
-    generation: u64,
-    sender: SendRequest<Bytes>,
-}
 
 /// Multiplexed HTTP/2 `CONNECT` proxy outbound (RFC 9110 §9.3.6).
 /// Supports optional upstream `dialer` for N-hop proxy-to-proxy chaining.
@@ -30,11 +24,13 @@ pub struct H2ProxyOutbound {
     tls_connector: TlsConnector,
     protector: Option<Arc<dyn SocketProtector>>,
     dialer: Option<Arc<dyn Outbound>>,
-    pool: Arc<Mutex<Option<PooledH2>>>,
-    generation: Arc<AtomicU64>,
+    pool: SessionPool<SendRequest<Bytes>>,
+    stream_connect_timeout: std::time::Duration,
 }
 
 const H2_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const H2_PER_ADDR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+const H2_STREAM_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl H2ProxyOutbound {
     pub fn new(
@@ -70,58 +66,49 @@ impl H2ProxyOutbound {
             tls_connector: TlsConnector::from(Arc::new(tls_config)),
             protector,
             dialer,
-            pool: Arc::new(Mutex::new(None)),
-            generation: Arc::new(AtomicU64::new(1)),
+            pool: SessionPool::new(),
+            stream_connect_timeout: H2_STREAM_CONNECT_TIMEOUT,
         })
     }
 
+    #[cfg(test)]
+    fn with_stream_connect_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.stream_connect_timeout = timeout;
+        self
+    }
+
     async fn get_or_connect(&self) -> io::Result<(u64, SendRequest<Bytes>)> {
-        let mut guard = self.pool.lock().await;
-        let current_gen = self.generation.load(Ordering::Acquire);
-
-        if let Some(existing) = guard.as_ref() {
-            if existing.generation == current_gen {
-                return Ok((existing.generation, existing.sender.clone()));
-            }
-        }
-
-        let sender = tokio::time::timeout(
-            H2_CONNECT_TIMEOUT,
-            self.establish_h2_connection(current_gen),
-        )
-        .await
-        .map_err(|_| {
-            warn!(
-                proxy = %self.config.name,
-                timeout_secs = H2_CONNECT_TIMEOUT.as_secs(),
-                "timed out establishing TLS+H2 session"
-            );
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!(
-                    "H2 proxy '{}' connect timed out after {}s",
-                    self.config.name,
-                    H2_CONNECT_TIMEOUT.as_secs()
-                ),
+        self.pool
+            .get_or_connect(
+                |_| true,
+                |_| {},
+                |session_id| async move {
+                    tokio::time::timeout(
+                        H2_CONNECT_TIMEOUT,
+                        self.establish_h2_connection(session_id),
+                    )
+                    .await
+                    .map_err(|_| {
+                        warn!(
+                            proxy = %self.config.name,
+                            timeout_secs = H2_CONNECT_TIMEOUT.as_secs(),
+                            "timed out establishing TLS+H2 session"
+                        );
+                        io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!(
+                                "H2 proxy '{}' connect timed out after {}s",
+                                self.config.name,
+                                H2_CONNECT_TIMEOUT.as_secs()
+                            ),
+                        )
+                    })?
+                },
             )
-        })??;
-        *guard = Some(PooledH2 {
-            generation: current_gen,
-            sender: sender.clone(),
-        });
-        Ok((current_gen, sender))
+            .await
     }
 
-    async fn invalidate_if_generation(&self, gen: u64) {
-        let mut guard = self.pool.lock().await;
-        if let Some(existing) = guard.as_ref() {
-            if existing.generation == gen {
-                *guard = None;
-            }
-        }
-    }
-
-    async fn establish_h2_connection(&self, gen: u64) -> io::Result<SendRequest<Bytes>> {
+    async fn establish_h2_connection(&self, session_id: u64) -> io::Result<SendRequest<Bytes>> {
         let transport: Box<dyn AsyncReadWrite> = if let Some(ref upstream) = self.dialer {
             let target = match self.config.host.parse::<std::net::IpAddr>() {
                 Ok(ip) => TargetAddr::Ip(std::net::SocketAddr::new(ip, self.config.port)),
@@ -167,14 +154,30 @@ impl H2ProxyOutbound {
             let mut last_err = None;
             let mut tcp = None;
             for addr in addrs {
-                match connect_tcp_protected(addr, self.protector.as_deref()).await {
-                    Ok(stream) => {
+                match tokio::time::timeout(
+                    H2_PER_ADDR_TIMEOUT,
+                    connect_tcp_protected(addr, self.protector.as_deref()),
+                )
+                .await
+                {
+                    Ok(Ok(stream)) => {
+                        let ka = socket2::TcpKeepalive::new()
+                            .with_time(std::time::Duration::from_secs(30))
+                            .with_interval(std::time::Duration::from_secs(10));
+                        let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&ka);
                         tcp = Some(stream);
                         break;
                     }
-                    Err(e) => {
+                    Ok(Err(e)) => {
                         warn!(proxy = %self.config.name, %addr, error = %e, "TCP connect to proxy failed");
                         last_err = Some(e);
+                    }
+                    Err(_) => {
+                        warn!(proxy = %self.config.name, %addr, "TCP connect to proxy timed out");
+                        last_err = Some(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("TCP connect to {addr} timed out"),
+                        ));
                     }
                 }
             }
@@ -236,7 +239,7 @@ impl H2ProxyOutbound {
 
         info!(proxy = %self.config.name, "H2 proxy session established");
 
-        let pool = Arc::clone(&self.pool);
+        let evictor = self.pool.evictor();
         let proxy_name = self.config.name.clone();
         tokio::spawn(async move {
             if let Err(err) = connection.await {
@@ -244,12 +247,7 @@ impl H2ProxyOutbound {
             } else {
                 debug!(proxy = %proxy_name, "h2 connection closed cleanly");
             }
-            let mut guard = pool.lock().await;
-            if let Some(existing) = guard.as_ref() {
-                if existing.generation == gen {
-                    *guard = None;
-                }
-            }
+            evictor.evict(session_id).await;
         });
 
         Ok(send_request)
@@ -286,19 +284,30 @@ impl H2ProxyOutbound {
         sender: SendRequest<Bytes>,
         target: &TargetAddr,
     ) -> io::Result<H2TunnelStream> {
-        let mut ready = sender
-            .ready()
-            .await
-            .map_err(|e| io::Error::other(format!("h2 sender not ready: {e}")))?;
-
         let request = self.build_connect_request(target)?;
-        let (response_fut, send_stream) = ready
-            .send_request(request, false)
-            .map_err(|e| io::Error::other(format!("h2 send_request failed: {e}")))?;
+        let timeout = self.stream_connect_timeout;
+        let (response, send_stream) = tokio::time::timeout(timeout, async {
+            let mut ready = sender
+                .ready()
+                .await
+                .map_err(|e| io::Error::other(format!("h2 sender not ready: {e}")))?;
 
-        let response = response_fut
-            .await
-            .map_err(|e| io::Error::other(format!("h2 CONNECT response failed: {e}")))?;
+            let (response_fut, send_stream) = ready
+                .send_request(request, false)
+                .map_err(|e| io::Error::other(format!("h2 send_request failed: {e}")))?;
+
+            let response = response_fut
+                .await
+                .map_err(|e| io::Error::other(format!("h2 CONNECT response failed: {e}")))?;
+            Ok::<_, io::Error>((response, send_stream))
+        })
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("h2 CONNECT timed out after {timeout:?}"),
+            )
+        })??;
 
         if response.status() != StatusCode::OK {
             warn!(
@@ -330,19 +339,26 @@ impl Outbound for H2ProxyOutbound {
     }
 
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
-        let (gen, sender) = self.get_or_connect().await?;
+        let (session_id, sender) = self.get_or_connect().await?;
         match self.try_dial_once(sender, &target).await {
             Ok(stream) => Ok(Box::new(stream)),
-            // Proxy explicitly rejected CONNECT with an HTTP 4xx/5xx status; the H2 session itself is healthy.
+            // Explicit 4xx/5xx rejection: fail only this stream without rotating the session.
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => Err(err),
+            // CONNECT timeout: evict the pooled session so a black-holed connection recovers
+            // on the next dial (live streams on the old connection stay open), without retrying
+            // so an unreachable target only pays one timeout.
+            Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                self.pool.evict_if(session_id, |_| {}).await;
+                Err(err)
+            }
             Err(first_err) => {
                 debug!(
                     proxy = %self.config.name,
                     error = %first_err,
                     "h2 CONNECT failed on pooled connection, reconnecting once"
                 );
-                self.invalidate_if_generation(gen).await;
-                let (_gen2, sender2) = self.get_or_connect().await?;
+                self.pool.evict_if(session_id, |_| {}).await;
+                let (_session_id2, sender2) = self.get_or_connect().await?;
                 let stream = self.try_dial_once(sender2, &target).await?;
                 Ok(Box::new(stream))
             }
@@ -350,26 +366,21 @@ impl Outbound for H2ProxyOutbound {
     }
 
     fn on_network_changed(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
         if let Some(ref upstream) = self.dialer {
             upstream.on_network_changed();
         }
-        let pool = Arc::clone(&self.pool);
-        tokio::spawn(async move {
-            let mut guard = pool.lock().await;
-            *guard = None;
-        });
+        self.pool.on_network_changed(|_| {});
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::self_signed_tls_config;
     use bytes::Bytes;
     use http::Response;
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     use std::net::SocketAddr;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
@@ -381,21 +392,7 @@ mod tests {
     }
 
     async fn spawn_mock_h2_proxy(expected_auth: Option<&'static str>) -> MockH2ProxyServer {
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let cert_der = CertificateDer::from(cert.cert.der().to_vec());
-        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-
-        let mut roots = RootCertStore::empty();
-        roots.add(cert_der.clone()).unwrap();
-
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut server_tls = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
-        server_tls.alpn_protocols = vec![b"h2".to_vec()];
+        let (server_tls, roots) = self_signed_tls_config(b"h2");
         let acceptor = TlsAcceptor::from(Arc::new(server_tls));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -464,7 +461,7 @@ mod tests {
 
         MockH2ProxyServer {
             addr,
-            roots: Arc::new(roots),
+            roots,
             connections_accepted,
         }
     }
@@ -533,21 +530,7 @@ mod tests {
     }
 
     async fn spawn_forwarding_h2_proxy() -> MockH2ProxyServer {
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let cert_der = CertificateDer::from(cert.cert.der().to_vec());
-        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-
-        let mut roots = RootCertStore::empty();
-        roots.add(cert_der.clone()).unwrap();
-
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut server_tls = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
-        server_tls.alpn_protocols = vec![b"h2".to_vec()];
+        let (server_tls, roots) = self_signed_tls_config(b"h2");
         let acceptor = TlsAcceptor::from(Arc::new(server_tls));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -592,7 +575,7 @@ mod tests {
 
         MockH2ProxyServer {
             addr,
-            roots: Arc::new(roots),
+            roots,
             connections_accepted,
         }
     }
@@ -629,6 +612,89 @@ mod tests {
         assert_eq!(
             proxy_b_server.connections_accepted.load(Ordering::SeqCst),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn test_h2_connect_timeout_evicts_session_without_retry() {
+        let (server_tls, roots) = self_signed_tls_config(b"h2");
+        let acceptor = TlsAcceptor::from(Arc::new(server_tls));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connections_accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_clone = Arc::clone(&connections_accepted);
+
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                accepted_clone.fetch_add(1, Ordering::SeqCst);
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut conn) = h2::server::handshake(tls).await else {
+                        return;
+                    };
+                    while let Some(Ok((req, mut respond))) = conn.accept().await {
+                        let authority = req
+                            .uri()
+                            .authority()
+                            .map(|a| a.to_string())
+                            .unwrap_or_default();
+                        if authority.starts_with("slow.example:") {
+                            tokio::spawn(async move {
+                                let _hold = respond;
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            });
+                            continue;
+                        }
+                        let resp = Response::builder().status(StatusCode::OK).body(()).unwrap();
+                        if let Ok(mut send) = respond.send_response(resp, false) {
+                            let _ = send.send_data(Bytes::from_static(b"ok"), true);
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut cfg = H2ProxyConfig::new("h2-timeout", "127.0.0.1", addr.port());
+        cfg.sni = Some("localhost".to_string());
+        cfg.custom_roots = Some(roots);
+        let outbound = H2ProxyOutbound::new(cfg, None)
+            .unwrap()
+            .with_stream_connect_timeout(std::time::Duration::from_millis(200));
+
+        let mut s1 = outbound
+            .dial_tcp(TargetAddr::Domain("fast.example".into(), 443))
+            .await
+            .unwrap();
+        let mut b = [0u8; 2];
+        s1.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"ok");
+        assert_eq!(connections_accepted.load(Ordering::SeqCst), 1);
+
+        let err = outbound
+            .dial_tcp(TargetAddr::Domain("slow.example".into(), 443))
+            .await
+            .err()
+            .expect("slow target should time out");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            connections_accepted.load(Ordering::SeqCst),
+            1,
+            "CONNECT timeout must not immediately retry on a new session"
+        );
+
+        let mut s2 = outbound
+            .dial_tcp(TargetAddr::Domain("fast2.example".into(), 443))
+            .await
+            .unwrap();
+        s2.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"ok");
+        assert_eq!(
+            connections_accepted.load(Ordering::SeqCst),
+            2,
+            "next dial after CONNECT timeout must open a fresh H2 session"
         );
     }
 }

@@ -1,6 +1,7 @@
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Virtual DNS server IP configured on the TUN interface.
 pub const VIRTUAL_DNS_IP: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 2);
@@ -30,7 +31,7 @@ struct FakeIpState {
 
 /// Thread-safe, bounded Fake-IP pool (`198.18.0.0/15`).
 pub struct FakeIpPool {
-    state: RwLock<FakeIpState>,
+    state: Mutex<FakeIpState>,
 }
 
 impl Default for FakeIpPool {
@@ -41,9 +42,15 @@ impl Default for FakeIpPool {
 
 impl FakeIpPool {
     pub fn new(max_entries: usize) -> Self {
+        let span = (FAKE_IP_END - FAKE_IP_START) as u64;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let start_offset = (nanos % span) as u32;
         Self {
-            state: RwLock::new(FakeIpState {
-                next_ip: FAKE_IP_START,
+            state: Mutex::new(FakeIpState {
+                next_ip: FAKE_IP_START + start_offset,
                 max_entries: max_entries.max(64),
                 domain_to_ip: HashMap::new(),
                 ip_to_domain: HashMap::new(),
@@ -52,18 +59,20 @@ impl FakeIpPool {
         }
     }
 
-    /// Allocate (or return existing) Fake-IP for `domain`.
-    pub fn allocate(&self, domain: &str) -> Ipv4Addr {
-        let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
-        {
-            let guard = self.state.read();
-            if let Some(&ip) = guard.domain_to_ip.get(&normalized) {
-                return ip;
+    fn touch_lru(order: &mut VecDeque<(Ipv4Addr, String)>, ip: Ipv4Addr) {
+        if let Some(pos) = order.iter().position(|(i, _)| *i == ip) {
+            if let Some(entry) = order.remove(pos) {
+                order.push_back(entry);
             }
         }
+    }
 
-        let mut guard = self.state.write();
+    /// Allocate (or return existing) Fake-IP for `domain`, refreshing LRU recency on hit.
+    pub fn allocate(&self, domain: &str) -> Ipv4Addr {
+        let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
+        let mut guard = self.state.lock();
         if let Some(&ip) = guard.domain_to_ip.get(&normalized) {
+            Self::touch_lru(&mut guard.order, ip);
             return ip;
         }
 
@@ -84,6 +93,7 @@ impl FakeIpPool {
         // If the wrapped IP was still occupied, remove its stale reverse mapping.
         if let Some(prev_domain) = guard.ip_to_domain.remove(&ip) {
             guard.domain_to_ip.remove(&prev_domain);
+            guard.order.retain(|(i, _)| *i != ip);
         }
 
         guard.domain_to_ip.insert(normalized.clone(), ip);
@@ -93,7 +103,20 @@ impl FakeIpPool {
     }
 
     pub fn lookup_domain(&self, ip: Ipv4Addr) -> Option<String> {
-        self.state.read().ip_to_domain.get(&ip).cloned()
+        let mut guard = self.state.lock();
+        let domain = guard.ip_to_domain.get(&ip).cloned()?;
+        Self::touch_lru(&mut guard.order, ip);
+        Some(domain)
+    }
+
+    /// Resolve a destination IP if it is in the Fake-IP range.
+    /// Returns `Ok(Some(domain))` for mapped Fake-IPs, `Ok(None)` for real IPs,
+    /// and `Err(())` for unmapped Fake-IPs (which callers must drop).
+    pub(crate) fn resolve_dst_ip(&self, ip: IpAddr) -> Result<Option<String>, ()> {
+        match ip {
+            IpAddr::V4(v4) if is_fake_ip(ip) => self.lookup_domain(v4).map(Some).ok_or(()),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -134,9 +157,12 @@ impl DnsDispatcher {
             return None;
         }
 
-        let (qname, offset) = parse_qname(query, 12)?;
+        let (qname, offset) = match parse_qname(query, 12) {
+            Some(parsed) => parsed,
+            None => return Some(build_formerr_response(query)),
+        };
         if offset + 4 > query.len() {
-            return None;
+            return Some(build_formerr_response(query));
         }
         let qtype = u16::from_be_bytes([query[offset], query[offset + 1]]);
         let qclass = u16::from_be_bytes([query[offset + 2], query[offset + 3]]);
@@ -186,11 +212,21 @@ impl DnsDispatcher {
     }
 }
 
-fn parse_qname(packet: &[u8], mut offset: usize) -> Option<(String, usize)> {
+fn build_formerr_response(query: &[u8]) -> Vec<u8> {
+    let rd_bit = query[2] & 0x01;
+    let mut resp = Vec::with_capacity(12);
+    resp.extend_from_slice(&query[0..2]);
+    resp.push(0x80 | rd_bit); // QR=1, RD copied
+    resp.push(0x81); // RA=1, RCODE=1 (FORMERR)
+    resp.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
+    resp
+}
+
+pub(crate) fn parse_qname(packet: &[u8], mut offset: usize) -> Option<(String, usize)> {
     let mut labels = Vec::new();
-    let mut jumps = 0;
+    let mut total_len = 0usize;
     loop {
-        if offset >= packet.len() || jumps > 16 {
+        if offset >= packet.len() {
             return None;
         }
         let len = packet[offset] as usize;
@@ -202,6 +238,10 @@ fn parse_qname(packet: &[u8], mut offset: usize) -> Option<(String, usize)> {
         if (len & 0xC0) != 0 {
             return None;
         }
+        total_len += len + 1;
+        if total_len > 255 {
+            return None;
+        }
         offset += 1;
         if offset + len > packet.len() {
             return None;
@@ -209,7 +249,6 @@ fn parse_qname(packet: &[u8], mut offset: usize) -> Option<(String, usize)> {
         let label = std::str::from_utf8(&packet[offset..offset + len]).ok()?;
         labels.push(label);
         offset += len;
-        jumps += 1;
     }
     Some((labels.join("."), offset))
 }
@@ -291,5 +330,37 @@ mod tests {
         let q_aaaa = build_dns_query(0x9abc, "box.tailnet.ts.net", 28);
         let resp_aaaa = dispatcher.handle_query(&q_aaaa).unwrap();
         assert_eq!(u16::from_be_bytes([resp_aaaa[6], resp_aaaa[7]]), 0);
+
+        // 4. >16-label ip6.arpa PTR query -> valid NODATA (not dropped)
+        let ip6_arpa = "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa";
+        let q_ptr = build_dns_query(0x4242, ip6_arpa, 12);
+        let resp_ptr = dispatcher.handle_query(&q_ptr).unwrap();
+        assert_eq!(resp_ptr[3] & 0x0F, 0); // NOERROR
+
+        // 5. Malformed question (compression pointer) -> FORMERR (RCODE=1)
+        let mut bad = vec![0x11, 0x22, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
+        bad.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1]);
+        let resp_bad = dispatcher.handle_query(&bad).unwrap();
+        assert_eq!(resp_bad[3] & 0x0F, 1); // FORMERR
+    }
+
+    #[test]
+    fn test_fake_ip_pool_lru_recency_refresh() {
+        let pool = FakeIpPool::new(64);
+        let first = pool.allocate("hot.example.com");
+        for i in 1..64 {
+            pool.allocate(&format!("d{i}.example.com"));
+        }
+        // Touch `hot.example.com` so it becomes most-recently-used.
+        assert_eq!(
+            pool.lookup_domain(first).as_deref(),
+            Some("hot.example.com")
+        );
+        // Allocate one more domain: should evict `d1`, NOT `hot.example.com`.
+        pool.allocate("new.example.com");
+        assert_eq!(
+            pool.lookup_domain(first).as_deref(),
+            Some("hot.example.com")
+        );
     }
 }

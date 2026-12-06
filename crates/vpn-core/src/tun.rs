@@ -139,6 +139,7 @@ impl AsyncTun {
                         return Ok(slice.to_vec());
                     }
                 }
+                Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(e)) => return Err(e),
                 Err(_would_block) => continue,
             }
@@ -175,6 +176,7 @@ impl AsyncTun {
                     Ok(n as usize)
                 }
             }) {
+                Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(result) => return result,
                 Err(_would_block) => continue,
             }

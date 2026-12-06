@@ -3,7 +3,10 @@ mod config;
 mod doh;
 pub mod h3;
 mod outbound;
+mod pool;
 mod stream;
+#[cfg(test)]
+mod test_support;
 
 pub use auto::AutoProxyOutbound;
 pub use config::{

@@ -103,7 +103,10 @@ mod windows {
 
         // Route 10.7.0.0/24 (local-dev loopback bridge) into Kaisen adapter by interface index.
         if let Ok(if_idx) = adapter.get_adapter_index() {
-            let _ = Command::new("route")
+            let route_exe = env::var("SystemRoot")
+                .map(|root| format!(r"{root}\System32\route.exe"))
+                .unwrap_or_else(|_| r"C:\Windows\System32\route.exe".to_string());
+            match Command::new(&route_exe)
                 .args([
                     "ADD",
                     "10.7.0.0",
@@ -113,7 +116,12 @@ mod windows {
                     "IF",
                     &if_idx.to_string(),
                 ])
-                .status();
+                .status()
+            {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("warning: `{route_exe}` exited with {status}"),
+                Err(err) => eprintln!("warning: failed to run `{route_exe}`: {err}"),
+            }
         }
         Ok(())
     }

@@ -36,11 +36,18 @@ impl UdpSocketLike for UdpSocket {
     }
 }
 
-/// UDP socket pre-resolved and bound to a single peer address so domain-routed flows
-/// resolve DNS once (matching the socket's IPv4/IPv6 family) instead of per datagram.
-struct ResolvedUdpSocket {
+/// UDP socket pre-resolved and bound to a single peer address so domain-routed or
+/// port-forwarded flows resolve once (matching the socket's IPv4/IPv6 family) and
+/// use connected `send`/`recv` instead of `send_to`.
+pub struct ResolvedUdpSocket {
     inner: UdpSocket,
     peer: SocketAddr,
+}
+
+impl ResolvedUdpSocket {
+    pub fn new(inner: UdpSocket, peer: SocketAddr) -> Self {
+        Self { inner, peer }
+    }
 }
 
 #[async_trait]

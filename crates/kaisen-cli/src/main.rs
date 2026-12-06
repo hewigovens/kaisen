@@ -20,8 +20,13 @@ fn print_usage() {
     );
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn run_async<F: std::future::Future<Output = Result<(), Box<dyn std::error::Error>>>>(
+    fut: F,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tokio::runtime::Runtime::new()?.block_on(fut)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -43,19 +48,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     target = Some(arg);
                 }
             }
-            probe_proxy::run(target, use_h3).await
+            run_async(probe_proxy::run(target, use_h3))
         }
         Some("validate-proxy") => {
             let use_h3 = args.any(|arg| arg == "--h3" || arg == "--quic");
-            probe_proxy::run_validate(use_h3).await
+            run_async(probe_proxy::run_validate(use_h3))
         }
         Some("probe-doh") => {
             let url = args
                 .next()
                 .ok_or("usage: kaisen probe-doh <https://.../dns-query> [domain]")?;
-            probe_proxy::run_doh(url, args.next()).await
+            run_async(probe_proxy::run_doh(url, args.next()))
         }
-        Some("probe-tailscale") => probe_tailscale::run(args.next()).await,
+        Some("probe-tailscale") => run_async(probe_tailscale::run(args.next())),
         Some("tunnel") => {
             #[cfg(target_os = "windows")]
             {

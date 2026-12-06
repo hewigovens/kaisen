@@ -1,3 +1,4 @@
+use crate::pool::SessionPool;
 use async_trait::async_trait;
 use bytes::Bytes;
 use h2::client::SendRequest;
@@ -7,10 +8,8 @@ use kaisen_vpn_core::rules::DnsTransport;
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::ServerName;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 use tracing::{debug, warn};
 
@@ -75,7 +74,13 @@ impl DohEndpoint {
             ));
         }
 
-        let authority = if port == 443 {
+        let authority = if host.contains(':') {
+            if port == 443 {
+                format!("[{host}]")
+            } else {
+                format!("[{host}]:{port}")
+            }
+        } else if port == 443 {
             host.clone()
         } else {
             format!("{host}:{port}")
@@ -95,18 +100,12 @@ impl DohEndpoint {
     }
 }
 
-struct PooledDohH2 {
-    generation: u64,
-    sender: SendRequest<Bytes>,
-}
-
 /// Pooled RFC 8484 DNS-over-HTTPS (HTTP/2 POST `application/dns-message`) client.
 pub struct DohClient {
     endpoint: DohEndpoint,
     tls_connector: TlsConnector,
     protector: Option<Arc<dyn SocketProtector>>,
-    pool: Arc<Mutex<Option<PooledDohH2>>>,
-    generation: Arc<AtomicU64>,
+    pool: SessionPool<SendRequest<Bytes>>,
 }
 
 impl DohClient {
@@ -127,40 +126,27 @@ impl DohClient {
             endpoint,
             tls_connector: TlsConnector::from(Arc::new(tls_cfg)),
             protector,
-            pool: Arc::new(Mutex::new(None)),
-            generation: Arc::new(AtomicU64::new(1)),
+            pool: SessionPool::new(),
         })
     }
 
     async fn get_or_connect(&self) -> io::Result<(u64, SendRequest<Bytes>)> {
-        let mut guard = self.pool.lock().await;
-        let current_gen = self.generation.load(Ordering::Acquire);
-        if let Some(existing) = guard.as_ref() {
-            if existing.generation == current_gen {
-                return Ok((existing.generation, existing.sender.clone()));
-            }
-        }
-
-        let sender = tokio::time::timeout(DOH_TIMEOUT, self.establish_h2(current_gen))
+        self.pool
+            .get_or_connect(
+                |_| true,
+                |_| {},
+                |session_id| async move {
+                    tokio::time::timeout(DOH_TIMEOUT, self.establish_h2(session_id))
+                        .await
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::TimedOut, "DoH connect timed out")
+                        })?
+                },
+            )
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "DoH connect timed out"))??;
-        *guard = Some(PooledDohH2 {
-            generation: current_gen,
-            sender: sender.clone(),
-        });
-        Ok((current_gen, sender))
     }
 
-    async fn invalidate_if_generation(&self, gen: u64) {
-        let mut guard = self.pool.lock().await;
-        if let Some(existing) = guard.as_ref() {
-            if existing.generation == gen {
-                *guard = None;
-            }
-        }
-    }
-
-    async fn establish_h2(&self, gen: u64) -> io::Result<SendRequest<Bytes>> {
+    async fn establish_h2(&self, session_id: u64) -> io::Result<SendRequest<Bytes>> {
         let addrs: Vec<_> =
             tokio::net::lookup_host((self.endpoint.host.as_str(), self.endpoint.port))
                 .await?
@@ -199,17 +185,12 @@ impl DohClient {
             .await
             .map_err(|e| io::Error::other(format!("DoH h2 handshake failed: {e}")))?;
 
-        let pool = Arc::clone(&self.pool);
+        let evictor = self.pool.evictor();
         tokio::spawn(async move {
             if let Err(err) = connection.await {
                 debug!(error = %err, "DoH h2 connection closed");
             }
-            let mut guard = pool.lock().await;
-            if let Some(existing) = guard.as_ref() {
-                if existing.generation == gen {
-                    *guard = None;
-                }
-            }
+            evictor.evict(session_id).await;
         });
 
         Ok(send_request)
@@ -237,6 +218,7 @@ impl DohClient {
             .uri(uri)
             .header(http::header::CONTENT_TYPE, "application/dns-message")
             .header(http::header::ACCEPT, "application/dns-message")
+            .header(http::header::CONTENT_LENGTH, wire_query.len())
             .header(http::header::USER_AGENT, DOH_USER_AGENT)
             .body(())
             .map_err(|e| io::Error::other(format!("DoH request build failed: {e}")))?;
@@ -281,7 +263,7 @@ impl DohClient {
 #[async_trait]
 impl DnsTransport for DohClient {
     async fn query(&self, wire_query: &[u8]) -> io::Result<Vec<u8>> {
-        let (gen, sender) = self.get_or_connect().await?;
+        let (session_id, sender) = self.get_or_connect().await?;
         match self.query_once(sender, wire_query).await {
             Ok(resp) => Ok(resp),
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
@@ -290,21 +272,15 @@ impl DnsTransport for DohClient {
             }
             Err(first_err) => {
                 debug!(host = %self.endpoint.host, error = %first_err, "DoH query failed, reconnecting once");
-                self.invalidate_if_generation(gen).await;
-                let (_gen2, sender2) = self.get_or_connect().await?;
+                self.pool.evict_if(session_id, |_| {}).await;
+                let (_session_id2, sender2) = self.get_or_connect().await?;
                 self.query_once(sender2, wire_query).await
             }
         }
     }
 
     fn on_network_changed(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let pool = Arc::clone(&self.pool);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                *pool.lock().await = None;
-            });
-        }
+        self.pool.on_network_changed(|_| {});
     }
 }
 
@@ -325,6 +301,14 @@ mod tests {
         assert_eq!(ep2.port, 8443);
         assert_eq!(ep2.path, "/custom");
         assert_eq!(ep2.authority, "dns.example.com:8443");
+
+        let ep3 = DohEndpoint::parse("https://[2606:4700:4700::1111]/dns-query").unwrap();
+        assert_eq!(ep3.host, "2606:4700:4700::1111");
+        assert_eq!(ep3.port, 443);
+        assert_eq!(ep3.authority, "[2606:4700:4700::1111]");
+
+        let ep4 = DohEndpoint::parse("https://[2606:4700:4700::1111]:8443/dns-query").unwrap();
+        assert_eq!(ep4.authority, "[2606:4700:4700::1111]:8443");
 
         assert!(DohEndpoint::parse("http://phus.lu/dns-query").is_err());
     }

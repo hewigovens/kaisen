@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use kaisen_vpn_core::outbound::{AsyncReadWrite, Outbound, TargetAddr, UdpSocketLike};
+use kaisen_vpn_core::outbound::{
+    AsyncReadWrite, Outbound, ResolvedUdpSocket, TargetAddr, UdpSocketLike,
+};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -77,7 +79,7 @@ impl Outbound for LocalDevOutbound {
         };
         let udp = UdpSocket::bind(bind_addr).await?;
         udp.connect(local_addr).await?;
-        Ok(Box::new(udp))
+        Ok(Box::new(ResolvedUdpSocket::new(udp, local_addr)))
     }
 }
 
@@ -112,5 +114,30 @@ mod tests {
         let mut resp = Vec::new();
         stream.read_to_end(&mut resp).await.unwrap();
         assert_eq!(resp, b"jit-ping");
+    }
+
+    #[tokio::test]
+    async fn test_local_dev_udp_port_forward_and_loopback_bridge() {
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let actual_port = echo.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            if let Ok((n, peer)) = echo.recv_from(&mut buf).await {
+                let _ = echo.send_to(&buf[..n], peer).await;
+            }
+        });
+
+        let mut cfg = LocalDevConfig::default();
+        cfg.port_forwards.insert(9090, actual_port);
+        let outbound = LocalDevOutbound::new(cfg);
+
+        let virtual_target = TargetAddr::Ip("10.7.0.1:9090".parse().unwrap());
+        let sock = outbound.dial_udp(virtual_target.clone()).await.unwrap();
+        // Passing the virtual target must still deliver to 127.0.0.1:actual_port (no EISCONN).
+        sock.send_to(b"udp-jit", virtual_target).await.unwrap();
+        let mut buf = [0u8; 64];
+        let (n, _) = sock.recv_from(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"udp-jit");
     }
 }

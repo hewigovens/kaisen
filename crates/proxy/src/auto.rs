@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use kaisen_vpn_core::outbound::{AsyncReadWrite, Outbound, SocketProtector, TargetAddr};
 use parking_lot::Mutex;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::warn;
@@ -13,18 +12,22 @@ use tracing::warn;
 const H3_AUTO_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 const H3_COOLDOWN_DURATION: Duration = Duration::from_secs(5 * 60);
 
+struct CooldownState {
+    generation: u64,
+    until: Option<Instant>,
+}
+
 /// Adaptive HTTP proxy outbound: prefers HTTP/3 (QUIC) and transparently falls back to HTTP/2
-/// if QUIC fails or is blocked on the current network.
+/// if QUIC session establishment fails or is blocked on the current network.
 ///
-/// After a QUIC transport failure, enters a 5-minute cooldown so subsequent flows dial HTTP/2
-/// immediately without paying repeated UDP timeouts. `on_network_changed()` clears the cooldown
-/// so switching networks (e.g. hotel Wi-Fi → cellular) immediately re-enables HTTP/3.
+/// Cooldown is applied only to QUIC session establishment (`ensure_session`), never to slow
+/// per-target CONNECT responses. `on_network_changed()` advances the generation and clears
+/// cooldown under the same lock so stale in-flight dials cannot poison the new network.
 pub struct AutoProxyOutbound {
     name: String,
     h3: H3ProxyOutbound,
     h2: H2ProxyOutbound,
-    h3_cooldown_until: Mutex<Option<Instant>>,
-    network_gen: AtomicU64,
+    cooldown: Mutex<CooldownState>,
 }
 
 impl AutoProxyOutbound {
@@ -39,26 +42,35 @@ impl AutoProxyOutbound {
             name,
             h3,
             h2,
-            h3_cooldown_until: Mutex::new(None),
-            network_gen: AtomicU64::new(0),
+            cooldown: Mutex::new(CooldownState {
+                generation: 0,
+                until: None,
+            }),
         })
     }
 
-    fn is_h3_in_cooldown(&self) -> bool {
-        let mut guard = self.h3_cooldown_until.lock();
-        match *guard {
+    fn check_cooldown(&self) -> (bool, u64) {
+        let mut guard = self.cooldown.lock();
+        let in_cooldown = match guard.until {
             Some(until) if Instant::now() < until => true,
             Some(_) => {
-                *guard = None;
+                guard.until = None;
                 false
             }
             None => false,
-        }
+        };
+        (in_cooldown, guard.generation)
+    }
+
+    #[cfg(test)]
+    fn is_h3_in_cooldown(&self) -> bool {
+        self.check_cooldown().0
     }
 
     fn enter_h3_cooldown_if_generation(&self, gen: u64) {
-        if self.network_gen.load(Ordering::SeqCst) == gen {
-            *self.h3_cooldown_until.lock() = Some(Instant::now() + H3_COOLDOWN_DURATION);
+        let mut guard = self.cooldown.lock();
+        if guard.generation == gen {
+            guard.until = Some(Instant::now() + H3_COOLDOWN_DURATION);
         }
     }
 }
@@ -70,26 +82,22 @@ impl Outbound for AutoProxyOutbound {
     }
 
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
-        if !self.is_h3_in_cooldown() {
-            let gen = self.network_gen.load(Ordering::SeqCst);
-            match tokio::time::timeout(H3_AUTO_DIAL_TIMEOUT, self.h3.dial_tcp(target.clone())).await
-            {
-                Ok(Ok(stream)) => return Ok(stream),
-                // Proxy responded over QUIC (e.g. 407 auth error or 502 upstream refused):
-                // QUIC itself is healthy, so return the proxy error directly without cooldown.
-                Ok(Err(err)) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
+        let (in_cooldown, gen) = self.check_cooldown();
+        if !in_cooldown {
+            match tokio::time::timeout(H3_AUTO_DIAL_TIMEOUT, self.h3.ensure_session()).await {
+                Ok(Ok(())) => return self.h3.dial_tcp(target).await,
                 Ok(Err(err)) => {
                     warn!(
                         proxy = %self.name,
                         error = %err,
-                        "Auto proxy: HTTP/3 failed; falling back to HTTP/2"
+                        "Auto proxy: HTTP/3 session failed; falling back to HTTP/2"
                     );
                     self.enter_h3_cooldown_if_generation(gen);
                 }
                 Err(_) => {
                     warn!(
                         proxy = %self.name,
-                        "Auto proxy: HTTP/3 timed out; falling back to HTTP/2"
+                        "Auto proxy: HTTP/3 session timed out; falling back to HTTP/2"
                     );
                     self.enter_h3_cooldown_if_generation(gen);
                 }
@@ -100,8 +108,11 @@ impl Outbound for AutoProxyOutbound {
     }
 
     fn on_network_changed(&self) {
-        self.network_gen.fetch_add(1, Ordering::SeqCst);
-        *self.h3_cooldown_until.lock() = None;
+        {
+            let mut guard = self.cooldown.lock();
+            guard.generation = guard.generation.wrapping_add(1);
+            guard.until = None;
+        }
         self.h3.on_network_changed();
         self.h2.on_network_changed();
     }

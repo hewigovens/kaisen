@@ -8,11 +8,14 @@ use tailscale::{Config as TsConfig, Device};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
+const INIT_FAILURE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(15);
+
 pub struct TailscaleOutbound {
     config: TailscaleConfig,
     transport_dialer: Option<Arc<dyn Outbound>>,
     device: Mutex<Option<Arc<Device>>>,
     lock_sign_command: std::sync::Mutex<Option<String>>,
+    last_init_failure: std::sync::Mutex<Option<(std::time::Instant, String)>>,
 }
 
 impl TailscaleOutbound {
@@ -32,6 +35,7 @@ impl TailscaleOutbound {
             transport_dialer: None,
             device: Mutex::new(None),
             lock_sign_command: std::sync::Mutex::new(None),
+            last_init_failure: std::sync::Mutex::new(None),
         }
     }
 
@@ -122,6 +126,31 @@ impl TailscaleOutbound {
             return Ok(Arc::clone(dev));
         }
 
+        if let Ok(fail_guard) = self.last_init_failure.lock() {
+            if let Some((at, ref msg)) = *fail_guard {
+                if at.elapsed() < INIT_FAILURE_BACKOFF {
+                    return Err(io::Error::other(format!(
+                        "tailscale init cooling down after recent failure: {msg}"
+                    )));
+                }
+            }
+        }
+
+        match self.init_device().await {
+            Ok(dev) => {
+                *guard = Some(Arc::clone(&dev));
+                Ok(dev)
+            }
+            Err(err) => {
+                if let Ok(mut fail_guard) = self.last_init_failure.lock() {
+                    *fail_guard = Some((std::time::Instant::now(), err.to_string()));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn init_device(&self) -> io::Result<Arc<Device>> {
         let key_file = self.config.state_dir.join("tsrs_keys.json");
         let mut ts_cfg = TsConfig::default_with_key_file(&key_file)
             .await
@@ -182,9 +211,7 @@ impl TailscaleOutbound {
             }
         }
 
-        let dev = Arc::new(dev);
-        *guard = Some(Arc::clone(&dev));
-        Ok(dev)
+        Ok(Arc::new(dev))
     }
 
     async fn resolve_target(&self, dev: &Device, target: &TargetAddr) -> io::Result<SocketAddr> {
@@ -253,6 +280,12 @@ impl Outbound for TailscaleOutbound {
                     io::Error::other(format!("tailscale tcp_connect({remote}) failed: {e}"))
                 })?;
         Ok(Box::new(stream))
+    }
+
+    fn on_network_changed(&self) {
+        if let Ok(mut fail_guard) = self.last_init_failure.lock() {
+            *fail_guard = None;
+        }
     }
 
     async fn shutdown(&self) {

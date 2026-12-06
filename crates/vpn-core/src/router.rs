@@ -283,19 +283,29 @@ impl Router {
         }
 
         // Fast-path compiled rules (domain exact/suffix, real-IP CIDR/GeoIP).
-        if let Some((_, action)) = self.rules.match_fast(dst_ip, domain.as_deref()) {
-            return self.resolve_action(action, dst_ip, domain, dst_port);
-        }
+        let fast_match = self.rules.match_fast(dst_ip, domain.as_deref());
+        let needs_lazy_ip = is_fake_ip(dst_ip)
+            && self.rules.has_ip_rules()
+            && match (fast_match, self.rules.min_ip_rule_priority()) {
+                (Some((fast_prio, _)), Some(min_ip_prio)) => min_ip_prio < fast_prio,
+                (None, Some(_)) => true,
+                _ => false,
+            };
 
-        // Lazy GeoIP path for Fake-IP domains when GeoIP rules are active.
-        if is_fake_ip(dst_ip) && self.rules.has_geoip_rules() {
+        if needs_lazy_ip {
             if let (Some(ref d), Some(ref resolver)) = (&domain, &self.lazy_dns) {
                 if let Some(real_ip) = resolver.resolve_a(d).await {
-                    if let Some((_, action)) = self.rules.match_resolved_ip(real_ip) {
-                        return self.resolve_action(action, real_ip, domain, dst_port);
+                    if let Some((ip_p, ip_a)) = self.rules.match_resolved_ip(real_ip) {
+                        if fast_match.is_none_or(|(fp, _)| ip_p < fp) {
+                            return self.resolve_action(ip_a, real_ip, domain, dst_port);
+                        }
                     }
                 }
             }
+        }
+
+        if let Some((_, action)) = fast_match {
+            return self.resolve_action(action, dst_ip, domain, dst_port);
         }
 
         // Default proxy outbound.
@@ -460,5 +470,62 @@ mod tests {
             router.decide("1.1.1.1".parse().unwrap(), None, 443),
             RouteKind::Proxy
         );
+    }
+
+    struct FixedDnsTransport(Ipv4Addr);
+
+    #[async_trait::async_trait]
+    impl crate::rules::DnsTransport for FixedDnsTransport {
+        async fn query(&self, wire_query: &[u8]) -> std::io::Result<Vec<u8>> {
+            let mut resp = wire_query.to_vec();
+            resp[2] = 0x81;
+            resp[3] = 0x80;
+            resp[6..8].copy_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&[0xC0, 0x0C]);
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&60u32.to_be_bytes());
+            resp.extend_from_slice(&4u16.to_be_bytes());
+            resp.extend_from_slice(&self.0.octets());
+            Ok(resp)
+        }
+    }
+
+    #[tokio::test]
+    async fn test_route_async_ip_cidr_rule_without_geoip_and_priority_order() {
+        use crate::rules::{
+            CompiledRuleSet, LazyDnsResolver, RoutingRule, RuleAction, RuleMatcher,
+        };
+
+        // Rule 0: IpCidr 203.0.113.0/24 -> Direct (no GeoIP rule present)
+        // Rule 1: DomainSuffix example.com -> Proxy
+        let rules = CompiledRuleSet::compile(
+            vec![
+                RoutingRule {
+                    matcher: RuleMatcher::IpCidr("203.0.113.0/24".parse().unwrap()),
+                    action: RuleAction::Direct,
+                },
+                RoutingRule {
+                    matcher: RuleMatcher::DomainSuffix("example.com".to_string()),
+                    action: RuleAction::Proxy(String::new()),
+                },
+            ],
+            None,
+        );
+        let resolver = Arc::new(LazyDnsResolver::with_transport(Arc::new(
+            FixedDnsTransport(Ipv4Addr::new(203, 0, 113, 42)),
+        )));
+        let router = make_test_router().with_rules(rules, HashMap::new(), Some(resolver));
+
+        let (kind, _, target) = router
+            .route_async(
+                "198.18.0.55".parse().unwrap(),
+                Some("app.example.com".to_string()),
+                443,
+            )
+            .await
+            .unwrap();
+        assert_eq!(kind, RouteKind::Direct);
+        assert_eq!(target, TargetAddr::Ip("203.0.113.42:443".parse().unwrap()));
     }
 }

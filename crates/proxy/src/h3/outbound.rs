@@ -19,6 +19,7 @@ use tracing::{debug, info, warn};
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const H3_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const H3_PER_ADDR_TIMEOUT: Duration = Duration::from_secs(5);
 const H3_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const H3_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const H3_STREAM_WINDOW: u32 = 2 * 1024 * 1024;
@@ -26,6 +27,7 @@ const H3_CONN_WINDOW: u32 = 4 * 1024 * 1024;
 const H3_DUPLEX_BUF: usize = 32 * 1024;
 
 struct PooledH3 {
+    session_id: u64,
     generation: u64,
     endpoint: quinn::Endpoint,
     connection: quinn::Connection,
@@ -46,6 +48,7 @@ pub struct H3ProxyOutbound {
     tls_config: Arc<rustls::ClientConfig>,
     pool: Mutex<Option<PooledH3>>,
     generation: AtomicU64,
+    next_session_id: AtomicU64,
 }
 
 impl H3ProxyOutbound {
@@ -61,15 +64,23 @@ impl H3ProxyOutbound {
             tls_config,
             pool: Mutex::new(None),
             generation: AtomicU64::new(0),
+            next_session_id: AtomicU64::new(1),
         })
     }
 
+    pub(crate) async fn ensure_session(&self) -> io::Result<()> {
+        let _ = self.get_or_connect().await?;
+        Ok(())
+    }
+
     pub fn invalidate_pool(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+        let new_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut guard) = self.pool.try_lock() {
-            if let Some(old) = guard.take() {
-                old.connection.close(0u32.into(), b"network changed");
-                old.endpoint.close(0u32.into(), b"network changed");
+            if guard.as_ref().is_some_and(|p| p.generation != new_gen) {
+                if let Some(old) = guard.take() {
+                    old.connection.close(0u32.into(), b"network changed");
+                    old.endpoint.close(0u32.into(), b"network changed");
+                }
             }
         }
     }
@@ -80,7 +91,7 @@ impl H3ProxyOutbound {
 
         if let Some(existing) = guard.as_ref() {
             if existing.generation == current_gen && existing.connection.close_reason().is_none() {
-                return Ok((existing.generation, existing.connection.clone()));
+                return Ok((existing.session_id, existing.connection.clone()));
             }
             if let Some(old) = guard.take() {
                 old.connection.close(0u32.into(), b"stale");
@@ -88,14 +99,20 @@ impl H3ProxyOutbound {
             }
         }
 
-        let pooled = self.establish_session(current_gen).await?;
+        let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+        let pooled = tokio::time::timeout(
+            H3_CONNECT_TIMEOUT,
+            self.establish_session(session_id, current_gen),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "QUIC session connect timed out"))??;
         let conn = pooled.connection.clone();
         *guard = Some(pooled);
-        Ok((current_gen, conn))
+        Ok((session_id, conn))
     }
 
-    async fn establish_session(&self, current_gen: u64) -> io::Result<PooledH3> {
-        let proxy_addr = self.resolve_proxy_addr().await?;
+    async fn establish_session(&self, session_id: u64, current_gen: u64) -> io::Result<PooledH3> {
+        let addrs = self.resolve_proxy_addrs().await?;
         let sni = self
             .config
             .sni
@@ -104,48 +121,33 @@ impl H3ProxyOutbound {
             .unwrap_or(&self.config.host)
             .to_string();
 
-        info!(
-            proxy = %self.config.name,
-            host = %self.config.host,
-            port = self.config.port,
-            remote_addr = %proxy_addr,
-            sni = %sni,
-            "establishing QUIC+H3 session"
-        );
+        let mut last_err = None;
+        let mut established = None;
+        for proxy_addr in addrs {
+            info!(
+                proxy = %self.config.name,
+                host = %self.config.host,
+                port = self.config.port,
+                remote_addr = %proxy_addr,
+                sni = %sni,
+                "establishing QUIC+H3 session"
+            );
 
-        let std_udp = bind_udp_protected(proxy_addr.is_ipv6(), self.protector.as_deref())?;
-        let runtime = quinn::default_runtime()
-            .ok_or_else(|| io::Error::other("no async runtime available for quinn"))?;
-        let mut endpoint =
-            quinn::Endpoint::new(quinn::EndpointConfig::default(), None, std_udp, runtime)
-                .map_err(|e| io::Error::other(format!("quinn endpoint error: {e}")))?;
+            match self.connect_single_addr(proxy_addr, &sni).await {
+                Ok(pair) => {
+                    established = Some(pair);
+                    break;
+                }
+                Err(e) => {
+                    warn!(proxy = %self.config.name, %proxy_addr, error = %e, "QUIC connect attempt failed");
+                    last_err = Some(e);
+                }
+            }
+        }
 
-        let quic_crypto =
-            quinn::crypto::rustls::QuicClientConfig::try_from(Arc::clone(&self.tls_config))
-                .map_err(|e| io::Error::other(format!("QUIC TLS config error: {e}")))?;
-
-        let mut transport = quinn::TransportConfig::default();
-        transport.max_idle_timeout(Some(
-            H3_IDLE_TIMEOUT
-                .try_into()
-                .expect("idle timeout fits quinn VarInt"),
-        ));
-        transport.keep_alive_interval(Some(H3_KEEPALIVE_INTERVAL));
-        transport.stream_receive_window(H3_STREAM_WINDOW.into());
-        transport.receive_window(H3_CONN_WINDOW.into());
-        transport.send_window(H3_CONN_WINDOW.into());
-
-        let mut client_cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
-        client_cfg.transport_config(Arc::new(transport));
-        endpoint.set_default_client_config(client_cfg);
-
-        let connecting = endpoint
-            .connect(proxy_addr, &sni)
-            .map_err(|e| io::Error::other(format!("QUIC connect error: {e}")))?;
-        let connection = tokio::time::timeout(H3_CONNECT_TIMEOUT, connecting)
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "QUIC handshake timed out"))?
-            .map_err(|e| io::Error::other(format!("QUIC handshake failed: {e}")))?;
+        let (endpoint, connection) = established.ok_or_else(|| {
+            last_err.unwrap_or_else(|| io::Error::other("failed to connect to H3 proxy"))
+        })?;
 
         // Open the HTTP/3 unidirectional Control Stream and send SETTINGS immediately
         // without waiting for server SETTINGS (saves 1 RTT, matching Liner).
@@ -173,6 +175,7 @@ impl H3ProxyOutbound {
 
         info!(proxy = %self.config.name, "H3 proxy session established");
         Ok(PooledH3 {
+            session_id,
             generation: current_gen,
             endpoint,
             connection,
@@ -180,9 +183,59 @@ impl H3ProxyOutbound {
         })
     }
 
-    async fn invalidate_if_generation(&self, gen: u64) {
+    async fn connect_single_addr(
+        &self,
+        proxy_addr: SocketAddr,
+        sni: &str,
+    ) -> io::Result<(quinn::Endpoint, quinn::Connection)> {
+        let std_udp = bind_udp_protected(proxy_addr.is_ipv6(), self.protector.as_deref())?;
+        let runtime = quinn::default_runtime()
+            .ok_or_else(|| io::Error::other("no async runtime available for quinn"))?;
+        let mut endpoint =
+            quinn::Endpoint::new(quinn::EndpointConfig::default(), None, std_udp, runtime)
+                .map_err(|e| io::Error::other(format!("quinn endpoint error: {e}")))?;
+
+        let quic_crypto =
+            quinn::crypto::rustls::QuicClientConfig::try_from(Arc::clone(&self.tls_config))
+                .map_err(|e| io::Error::other(format!("QUIC TLS config error: {e}")))?;
+
+        let mut transport = quinn::TransportConfig::default();
+        transport.max_idle_timeout(Some(
+            H3_IDLE_TIMEOUT
+                .try_into()
+                .expect("idle timeout fits quinn VarInt"),
+        ));
+        transport.keep_alive_interval(Some(H3_KEEPALIVE_INTERVAL));
+        transport.stream_receive_window(H3_STREAM_WINDOW.into());
+        transport.receive_window(H3_CONN_WINDOW.into());
+        transport.send_window(H3_CONN_WINDOW.into());
+
+        let mut client_cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
+        client_cfg.transport_config(Arc::new(transport));
+        endpoint.set_default_client_config(client_cfg);
+
+        let connecting = endpoint
+            .connect(proxy_addr, sni)
+            .map_err(|e| io::Error::other(format!("QUIC connect error: {e}")))?;
+        match tokio::time::timeout(H3_PER_ADDR_TIMEOUT, connecting).await {
+            Ok(Ok(conn)) => Ok((endpoint, conn)),
+            Ok(Err(e)) => {
+                endpoint.close(0u32.into(), b"handshake failed");
+                Err(io::Error::other(format!("QUIC handshake failed: {e}")))
+            }
+            Err(_) => {
+                endpoint.close(0u32.into(), b"handshake timeout");
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "QUIC handshake timed out",
+                ))
+            }
+        }
+    }
+
+    async fn invalidate_if_session(&self, session_id: u64) {
         let mut guard = self.pool.lock().await;
-        if guard.as_ref().is_some_and(|p| p.generation == gen) {
+        if guard.as_ref().is_some_and(|p| p.session_id == session_id) {
             if let Some(old) = guard.take() {
                 old.connection.close(0u32.into(), b"reset");
                 old.endpoint.close(0u32.into(), b"reset");
@@ -194,7 +247,7 @@ impl H3ProxyOutbound {
         let auth_header = self.config.proxy_auth_header();
         let mut last_err = None;
         for attempt in 0..2 {
-            let (gen, conn) = self.get_or_connect().await?;
+            let (session_id, conn) = self.get_or_connect().await?;
 
             let (mut send, mut recv) = match conn.open_bi().await {
                 Ok(pair) => pair,
@@ -205,7 +258,7 @@ impl H3ProxyOutbound {
                         error = %err,
                         "H3 open_bi failed; resetting session"
                     );
-                    self.invalidate_if_generation(gen).await;
+                    self.invalidate_if_session(session_id).await;
                     last_err = Some(io::Error::other(format!("H3 open_bi error: {err}")));
                     continue;
                 }
@@ -217,15 +270,18 @@ impl H3ProxyOutbound {
                 auth_header.as_ref().map(|v| v.as_bytes()),
             );
             if let Err(err) = send.write_all(&headers_frame).await {
-                warn!(
-                    proxy = %self.config.name,
-                    attempt,
-                    error = %err,
-                    "H3 CONNECT write failed; resetting session"
-                );
-                self.invalidate_if_generation(gen).await;
-                last_err = Some(io::Error::other(format!("H3 CONNECT write error: {err}")));
-                continue;
+                if conn.close_reason().is_some() {
+                    warn!(
+                        proxy = %self.config.name,
+                        attempt,
+                        error = %err,
+                        "H3 CONNECT write failed on closed connection; resetting session"
+                    );
+                    self.invalidate_if_session(session_id).await;
+                    last_err = Some(io::Error::other(format!("H3 CONNECT write error: {err}")));
+                    continue;
+                }
+                return Err(io::Error::other(format!("H3 CONNECT write error: {err}")));
             }
 
             let status = match tokio::time::timeout(
@@ -236,28 +292,28 @@ impl H3ProxyOutbound {
             {
                 Ok(Ok(s)) => s,
                 Ok(Err(err)) => {
-                    warn!(
-                        proxy = %self.config.name,
-                        attempt,
-                        error = %err,
-                        "H3 CONNECT response error; resetting session"
-                    );
-                    self.invalidate_if_generation(gen).await;
-                    last_err = Some(err);
-                    continue;
+                    if conn.close_reason().is_some() {
+                        warn!(
+                            proxy = %self.config.name,
+                            attempt,
+                            error = %err,
+                            "H3 CONNECT response error on closed connection; resetting session"
+                        );
+                        self.invalidate_if_session(session_id).await;
+                        last_err = Some(err);
+                        continue;
+                    }
+                    let _ = send.reset(0u32.into());
+                    return Err(err);
                 }
                 Err(_) => {
-                    warn!(
-                        proxy = %self.config.name,
-                        attempt,
-                        "H3 CONNECT timed out; resetting session"
-                    );
-                    self.invalidate_if_generation(gen).await;
-                    last_err = Some(io::Error::new(
+                    // Fail only this stream; keep the pooled QUIC connection alive for other flows.
+                    let _ = send.reset(0u32.into());
+                    let _ = recv.stop(0u32.into());
+                    return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "H3 CONNECT response timed out",
                     ));
-                    continue;
                 }
             };
 
@@ -278,23 +334,24 @@ impl H3ProxyOutbound {
         Err(last_err.unwrap_or_else(|| io::Error::other("H3 CONNECT failed")))
     }
 
-    async fn resolve_proxy_addr(&self) -> io::Result<SocketAddr> {
+    async fn resolve_proxy_addrs(&self) -> io::Result<Vec<SocketAddr>> {
         if let Ok(ip) = self.config.host.parse::<std::net::IpAddr>() {
-            return Ok(SocketAddr::new(ip, self.config.port));
+            return Ok(vec![SocketAddr::new(ip, self.config.port)]);
         }
 
         let mut addrs: Vec<SocketAddr> =
             tokio::net::lookup_host((self.config.host.as_str(), self.config.port))
                 .await?
                 .collect();
-        // Prefer IPv4 first on dual-stack mobile networks where IPv6 UDP may be blackholed.
+        // Prefer IPv4 first on dual-stack mobile networks, keeping IPv6 as fallback (NAT64/IPv6-only).
         addrs.sort_by_key(|a| a.is_ipv6());
-        addrs.into_iter().next().ok_or_else(|| {
-            io::Error::new(
+        if addrs.is_empty() {
+            return Err(io::Error::new(
                 io::ErrorKind::AddrNotAvailable,
                 format!("DNS returned no addresses for proxy {}", self.config.host),
-            )
-        })
+            ));
+        }
+        Ok(addrs)
     }
 }
 

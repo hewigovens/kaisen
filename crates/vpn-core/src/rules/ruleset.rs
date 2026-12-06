@@ -51,6 +51,7 @@ pub struct CompiledRuleSet {
     v6_cidrs: Vec<V6CidrEntry>,
     geoip_rules: HashMap<CountryCode, (u32, RuleAction)>,
     geoip_table: Option<GeoIpTable>,
+    min_ip_priority: Option<u32>,
 }
 
 impl CompiledRuleSet {
@@ -103,6 +104,20 @@ impl CompiledRuleSet {
         v4_cidrs.sort_unstable_by_key(|e| (e.start, e.priority));
         v6_cidrs.sort_unstable_by_key(|e| (e.start, e.priority));
 
+        let has_geoip = !geoip_rules.is_empty() && geoip_table.is_some();
+        let min_ip_priority = [
+            v4_cidrs.iter().map(|e| e.priority).min(),
+            v6_cidrs.iter().map(|e| e.priority).min(),
+            if has_geoip {
+                geoip_rules.values().map(|(p, _)| *p).min()
+            } else {
+                None
+            },
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+
         Self {
             domain_exact,
             domain_suffix,
@@ -110,6 +125,7 @@ impl CompiledRuleSet {
             v6_cidrs,
             geoip_rules,
             geoip_table,
+            min_ip_priority,
         }
     }
 
@@ -124,8 +140,14 @@ impl CompiledRuleSet {
             .collect()
     }
 
-    pub fn has_geoip_rules(&self) -> bool {
-        !self.geoip_rules.is_empty() && self.geoip_table.is_some()
+    /// True if any IP-based rule (`IpCidr` or active `GeoIp`) is compiled.
+    pub fn has_ip_rules(&self) -> bool {
+        self.min_ip_priority.is_some()
+    }
+
+    /// Lowest priority index among all active IP-based rules (`IpCidr` or `GeoIp`).
+    pub fn min_ip_rule_priority(&self) -> Option<u32> {
+        self.min_ip_priority
     }
 
     /// Fast synchronous evaluation of domain, IP CIDR, and non-Fake-IP GeoIP rules.

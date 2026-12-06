@@ -111,7 +111,7 @@ mod macos {
         println!("Opened {ifname} (fd={fd})");
 
         run_cmd(
-            "ifconfig",
+            "/sbin/ifconfig",
             &[
                 &ifname,
                 "inet",
@@ -122,14 +122,14 @@ mod macos {
                 "up",
             ],
         )?;
-        let _ = run_cmd(
-            "route",
-            &["-n", "add", "-net", "198.18.0.0/15", "-interface", &ifname],
-        );
-        let _ = run_cmd(
-            "route",
-            &["-n", "add", "-net", "10.7.0.0/24", "-interface", &ifname],
-        );
+        for net in ["198.18.0.0/15", "10.7.0.0/24"] {
+            if let Err(err) = run_cmd(
+                "/sbin/route",
+                &["-n", "add", "-net", net, "-interface", &ifname],
+            ) {
+                eprintln!("warning: failed to add route {net} -> {ifname}: {err}");
+            }
+        }
 
         let default_proxy = env::var("KAISEN_PROXY_HOST")
             .ok()
