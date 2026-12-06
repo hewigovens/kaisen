@@ -240,6 +240,9 @@ impl Router {
         domain: Option<String>,
         dst_port: u16,
     ) -> Option<(RouteKind, Arc<dyn Outbound>, TargetAddr)> {
+        if dst_ip == IpAddr::V4(crate::dns::VIRTUAL_DNS_IP) {
+            return None;
+        }
         // Check built-in rules first (LocalDev, Tailnet, LAN, bypass domains).
         if self
             .config

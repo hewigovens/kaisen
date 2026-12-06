@@ -1,6 +1,6 @@
 use crate::dns::{DnsDispatcher, VIRTUAL_DNS_IP};
 use smoltcp::wire::{IpAddress, IpProtocol, Ipv4Packet, Ipv6Packet, TcpPacket, UdpPacket};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TcpFlowKey {
@@ -144,6 +144,70 @@ fn parse_dns_qname(dns_payload: &[u8]) -> Option<String> {
     }
 }
 
+/// Inspect an incoming raw IPv4/IPv6 packet for a UDP datagram.
+pub(super) fn parse_udp_packet(pkt: &[u8]) -> Option<(TcpFlowKey, &[u8])> {
+    let version = pkt.first()? >> 4;
+    match version {
+        4 => {
+            let ip = Ipv4Packet::new_checked(pkt).ok()?;
+            if ip.next_header() != IpProtocol::Udp || ip.frag_offset() != 0 || ip.more_frags() {
+                return None;
+            }
+            let udp = UdpPacket::new_checked(ip.payload()).ok()?;
+            Some((
+                TcpFlowKey {
+                    src_ip: IpAddr::V4(ip.src_addr()),
+                    src_port: udp.src_port(),
+                    dst_ip: IpAddr::V4(ip.dst_addr()),
+                    dst_port: udp.dst_port(),
+                },
+                udp.payload(),
+            ))
+        }
+        6 => {
+            let ip = Ipv6Packet::new_checked(pkt).ok()?;
+            if ip.next_header() != IpProtocol::Udp {
+                return None;
+            }
+            let udp = UdpPacket::new_checked(ip.payload()).ok()?;
+            Some((
+                TcpFlowKey {
+                    src_ip: IpAddr::V6(ip.src_addr()),
+                    src_port: udp.src_port(),
+                    dst_ip: IpAddr::V6(ip.dst_addr()),
+                    dst_port: udp.dst_port(),
+                },
+                udp.payload(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn build_ip_udp_packet(
+    src_ip: IpAddr,
+    src_port: u16,
+    dst_ip: IpAddr,
+    dst_port: u16,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    match (src_ip, dst_ip) {
+        (IpAddr::V4(s), IpAddr::V4(d)) => {
+            if 28 + payload.len() > u16::MAX as usize {
+                return None;
+            }
+            Some(build_ipv4_udp_packet(s, src_port, d, dst_port, payload))
+        }
+        (IpAddr::V6(s), IpAddr::V6(d)) => {
+            if 8 + payload.len() > u16::MAX as usize {
+                return None;
+            }
+            Some(build_ipv6_udp_packet(s, src_port, d, dst_port, payload))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn to_smol_ip(ip: IpAddr) -> IpAddress {
     match ip {
         IpAddr::V4(v4) => IpAddress::Ipv4(v4),
@@ -183,6 +247,63 @@ fn build_ipv4_udp_packet(
     buf[26..28].copy_from_slice(&udp_cksum.to_be_bytes());
 
     buf
+}
+
+fn build_ipv6_udp_packet(
+    src_ip: Ipv6Addr,
+    src_port: u16,
+    dst_ip: Ipv6Addr,
+    dst_port: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    let udp_len = (8 + payload.len()) as u16;
+    let mut buf = vec![0u8; 40 + udp_len as usize];
+
+    buf[0] = 0x60;
+    buf[4..6].copy_from_slice(&udp_len.to_be_bytes());
+    buf[6] = 17; // Next Header: UDP
+    buf[7] = 64; // Hop Limit
+    buf[8..24].copy_from_slice(&src_ip.octets());
+    buf[24..40].copy_from_slice(&dst_ip.octets());
+
+    buf[40..42].copy_from_slice(&src_port.to_be_bytes());
+    buf[42..44].copy_from_slice(&dst_port.to_be_bytes());
+    buf[44..46].copy_from_slice(&udp_len.to_be_bytes());
+    buf[48..].copy_from_slice(payload);
+
+    let udp_cksum = udp_ipv6_checksum(src_ip, dst_ip, &buf[40..]);
+    buf[46..48].copy_from_slice(&udp_cksum.to_be_bytes());
+
+    buf
+}
+
+fn udp_ipv6_checksum(src: Ipv6Addr, dst: Ipv6Addr, udp_segment: &[u8]) -> u16 {
+    let mut sum = 0u32;
+    for &[a, b] in src.octets().as_chunks::<2>().0 {
+        sum += u32::from(u16::from_be_bytes([a, b]));
+    }
+    for &[a, b] in dst.octets().as_chunks::<2>().0 {
+        sum += u32::from(u16::from_be_bytes([a, b]));
+    }
+    sum += udp_segment.len() as u32;
+    sum += 17u32;
+
+    let (chunks, rem) = udp_segment.as_chunks::<2>();
+    for &[a, b] in chunks {
+        sum += u32::from(u16::from_be_bytes([a, b]));
+    }
+    if let Some(&last) = rem.first() {
+        sum += u32::from(last) << 8;
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    let res = !(sum as u16);
+    if res == 0 {
+        0xFFFF
+    } else {
+        res
+    }
 }
 
 fn internet_checksum(data: &[u8]) -> u16 {

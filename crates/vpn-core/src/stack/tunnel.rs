@@ -1,9 +1,10 @@
 use super::device::{VirtualTunDevice, MTU};
 use super::packet::{
-    parse_tcp_syn, to_smol_ip, try_handle_dns_udp_packet_with_domain, try_reflect_local_dev_packet,
-    TcpFlowKey,
+    parse_tcp_syn, parse_udp_packet, to_smol_ip, try_handle_dns_udp_packet_with_domain,
+    try_reflect_local_dev_packet, TcpFlowKey,
 };
 use super::stats::TunnelStats;
+use super::udp::UdpRelay;
 use crate::dns::{is_fake_ip, DnsDispatcher};
 use crate::router::{RouteKind, Router};
 use crate::tun::PacketDevice;
@@ -74,6 +75,8 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
     let mut sessions: HashMap<SocketHandle, TcpSession> = HashMap::new();
 
     let (bridge_tx, mut bridge_rx) = mpsc::channel::<BridgeToStack>(512);
+    let (udp_reply_tx, mut udp_reply_rx) = mpsc::channel::<Vec<u8>>(128);
+    let mut udp_relay = UdpRelay::new(Arc::clone(&router), Arc::clone(&dns), udp_reply_tx);
     let mut read_scratch = vec![0u8; MTU + 64];
     let mut write_scratch = Vec::with_capacity(MTU + 4);
 
@@ -123,6 +126,11 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
 
                 if let Some(reflected) = try_reflect_local_dev_packet(&pkt) {
                     device.push_tx(reflected);
+                    continue;
+                }
+
+                if let Some((udp_flow, udp_payload)) = parse_udp_packet(&pkt) {
+                    udp_relay.dispatch(udp_flow, udp_payload.to_vec());
                     continue;
                 }
 
@@ -181,6 +189,9 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
                         }
                     }
                 }
+            }
+            Some(udp_reply_pkt) = udp_reply_rx.recv() => {
+                device.push_tx(udp_reply_pkt);
             }
             _ = tokio::time::sleep(poll_delay) => {}
         }

@@ -2,6 +2,7 @@ mod device;
 mod packet;
 mod stats;
 mod tunnel;
+mod udp;
 
 pub use device::{VecRxToken, VecTxToken, VirtualTunDevice, MTU};
 pub use packet::{

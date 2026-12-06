@@ -36,6 +36,25 @@ impl UdpSocketLike for UdpSocket {
     }
 }
 
+/// UDP socket pre-resolved and bound to a single peer address so domain-routed flows
+/// resolve DNS once (matching the socket's IPv4/IPv6 family) instead of per datagram.
+struct ResolvedUdpSocket {
+    inner: UdpSocket,
+    peer: SocketAddr,
+}
+
+#[async_trait]
+impl UdpSocketLike for ResolvedUdpSocket {
+    async fn send_to(&self, buf: &[u8], _target: TargetAddr) -> io::Result<usize> {
+        self.inner.send(buf).await
+    }
+
+    async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        let n = self.inner.recv(buf).await?;
+        Ok((n, self.peer))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TargetAddr {
     Ip(SocketAddr),
@@ -275,9 +294,22 @@ impl Outbound for DirectOutbound {
     }
 
     async fn dial_udp(&self, target: TargetAddr) -> io::Result<Box<dyn UdpSocketLike>> {
-        let is_ipv6 = matches!(&target, TargetAddr::Ip(SocketAddr::V6(_)));
-        let std_udp = bind_udp_protected(is_ipv6, self.protector.as_deref())?;
+        let peer: SocketAddr = match target {
+            TargetAddr::Ip(addr) => addr,
+            TargetAddr::Domain(host, port) => {
+                let mut addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                    .await?
+                    .collect();
+                // Prefer IPv4 first on dual-stack mobile networks where IPv6 UDP may be blackholed.
+                addrs.sort_by_key(|a| a.is_ipv6());
+                addrs.into_iter().next().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::AddrNotAvailable, "no resolved UDP addresses")
+                })?
+            }
+        };
+        let std_udp = bind_udp_protected(peer.is_ipv6(), self.protector.as_deref())?;
         let udp = UdpSocket::from_std(std_udp)?;
-        Ok(Box::new(udp))
+        udp.connect(peer).await?;
+        Ok(Box::new(ResolvedUdpSocket { inner: udp, peer }))
     }
 }
