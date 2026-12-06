@@ -2,6 +2,7 @@ package dev.hewig.kaisen
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -28,10 +29,17 @@ import dev.hewig.kaisen.ui.TrafficDetailsScreen
 import dev.hewig.kaisen.ui.TunnelTab
 import dev.hewig.kaisen.vpn.KaisenVpnService
 import dev.hewig.kaisen.widget.KaisenWidgetProvider
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     companion object {
-        const val EXTRA_CONNECT = "dev.hewig.kaisen.EXTRA_CONNECT"
+        private const val EXTRA_CONNECT_TOKEN = "dev.hewig.kaisen.EXTRA_CONNECT_TOKEN"
+        private val CONNECT_TOKEN = UUID.randomUUID().toString()
+
+        fun connectIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_CONNECT_TOKEN, CONNECT_TOKEN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     private var permissionMessage by mutableStateOf<String?>(null)
     private val serviceIntent get() = Intent(this, KaisenVpnService::class.java)
@@ -49,18 +57,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestConnect() {
+        val request = VpnService.prepare(this)
+        if (request == null) startTunnel() else consent.launch(request)
+    }
+
+    private fun handleConnectIntent(intent: Intent?) {
+        val token = intent?.getStringExtra(EXTRA_CONNECT_TOKEN) ?: return
+        intent.removeExtra(EXTRA_CONNECT_TOKEN)
+        if (token == CONNECT_TOKEN && KaisenVpnService.state.value.active == null) {
+            requestConnect()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleConnectIntent(intent)
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (intent?.getBooleanExtra(EXTRA_CONNECT, false) == true && KaisenVpnService.state.value.active == null) {
-            intent.removeExtra(EXTRA_CONNECT)
-            val request = VpnService.prepare(this)
-            if (request == null) startTunnel() else consent.launch(request)
-        }
+        KaisenWidgetProvider.updateAll(this)
+        handleConnectIntent(intent)
         setContent {
             val state by KaisenVpnService.state.collectAsState()
             var settings by remember { mutableStateOf(Settings.load(this)) }
+            var saveError by remember { mutableStateOf<String?>(null) }
             var tab by rememberSaveable { mutableIntStateOf(0) }
             var trafficDetailsTab by rememberSaveable { mutableStateOf<Int?>(null) }
             var showingLogs by rememberSaveable { mutableStateOf(false) }
@@ -88,23 +112,37 @@ class MainActivity : ComponentActivity() {
                                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                                 }
                             }
+                            if (tab == 1 && saveError != null) {
+                                Text(
+                                    saveError!!,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
                             key(tab) {
                                 Column(
                                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
+                                    fun persist(updated: Settings): Boolean = try {
+                                        updated.save(this@MainActivity)
+                                        settings = updated
+                                        saveError = null
+                                        KaisenWidgetProvider.updateAll(this@MainActivity)
+                                        true
+                                    } catch (e: Exception) {
+                                        saveError = "Failed to save settings: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                                        false
+                                    }
                                     if (tab == 0) {
                                         TunnelTab(
                                             state = state,
                                             settings = settings,
-                                            message = permissionMessage,
+                                            message = saveError ?: permissionMessage,
                                             onOpenTraffic = { trafficDetailsTab = it },
                                             onSelectProxy = { proxyId ->
-                                                if (settings.selected != proxyId) {
-                                                    val updated = settings.copy(selected = proxyId)
-                                                    updated.save(this@MainActivity)
-                                                    settings = updated
-                                                    KaisenWidgetProvider.updateAll(this@MainActivity)
+                                                if (settings.selected != proxyId && persist(settings.copy(selected = proxyId))) {
                                                     if (state.active != null) {
                                                         startService(serviceIntent.setAction(KaisenVpnService.RELOAD))
                                                     }
@@ -112,23 +150,15 @@ class MainActivity : ComponentActivity() {
                                             },
                                         ) { enabled ->
                                             permissionMessage = null
-                                            if (enabled) {
-                                                val request = VpnService.prepare(this@MainActivity)
-                                                if (request == null) startTunnel() else consent.launch(request)
-                                            } else {
-                                                startService(serviceIntent.setAction(KaisenVpnService.STOP))
-                                            }
+                                            if (enabled) requestConnect()
+                                            else startService(serviceIntent.setAction(KaisenVpnService.STOP))
                                         }
                                     } else {
                                         SettingsTab(
                                             settings = settings,
                                             connected = state.active != null,
                                             onOpenLogs = { showingLogs = true },
-                                        ) {
-                                            it.save(this@MainActivity)
-                                            settings = it
-                                            KaisenWidgetProvider.updateAll(this@MainActivity)
-                                        }
+                                        ) { persist(it) }
                                     }
                                 }
                             }

@@ -17,6 +17,7 @@ import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.StoredRuleAction
 import dev.hewig.kaisen.data.shortLabel
+import dev.hewig.kaisen.data.uniqueFfiNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -112,7 +113,7 @@ fun SettingsTab(
                         probeResults = emptyMap()
                         scope.launch {
                             try {
-                                val nameById = valid.associate { it.id to it.displayName }
+                                val nameById = valid.uniqueFfiNames()
                                 val ffiAll = valid.map { it.profile(nameById) }
                                 val results = withContext(Dispatchers.IO) {
                                     valid.map { p ->
@@ -236,7 +237,7 @@ fun SettingsTab(
                 "Tailscale auth key",
                 dismiss,
                 key.isBlank() || key.trim().startsWith("tskey-auth-"),
-                { update(settings.copy(authKey = key.trim())); dismiss() },
+                { update(settings.copy(authKey = key.trim(), encryptedAuthKeyFallback = null)); dismiss() },
             ) {
                 Field("tskey-auth-…", key, { key = it }, secret = true)
                 TextButton(onClick = { uriHandler.openUri(TAILSCALE_KEYS_URL) }) {

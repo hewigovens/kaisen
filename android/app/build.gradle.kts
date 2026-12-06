@@ -43,11 +43,23 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     buildFeatures { compose = true }
     sourceSets["main"].assets.srcDir("../../assets")
+}
+
+gradle.taskGraph.whenReady {
+    val wantsRelease = allTasks.any {
+        it.name.contains("Release") &&
+            (it.name.startsWith("assemble") || it.name.startsWith("bundle") || it.name.startsWith("package"))
+    }
+    if (wantsRelease && android.signingConfigs.findByName("release") == null) {
+        throw GradleException(
+            "Release signing config not found. Provide android/keystore.properties or KAISEN_KEYSTORE_PATH (resolved relative to android/app/).",
+        )
+    }
 }
 
 dependencies {

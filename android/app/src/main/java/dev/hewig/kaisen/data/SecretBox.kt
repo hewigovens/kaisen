@@ -38,19 +38,17 @@ internal object SecretBox {
 
     fun encrypt(plain: String): String {
         if (plain.isEmpty() || plain.startsWith(PREFIX)) return plain
-        return runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(1 + cipher.iv.size + ct.size)
-            combined[0] = cipher.iv.size.toByte()
-            System.arraycopy(cipher.iv, 0, combined, 1, cipher.iv.size)
-            System.arraycopy(ct, 0, combined, 1 + cipher.iv.size, ct.size)
-            PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrDefault(plain)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(1 + cipher.iv.size + ct.size)
+        combined[0] = cipher.iv.size.toByte()
+        System.arraycopy(cipher.iv, 0, combined, 1, cipher.iv.size)
+        System.arraycopy(ct, 0, combined, 1 + cipher.iv.size, ct.size)
+        return PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
     }
 
-    fun decrypt(stored: String): String {
+    fun decrypt(stored: String): String? {
         if (!stored.startsWith(PREFIX)) return stored
         return runCatching {
             val combined = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
@@ -60,6 +58,6 @@ internal object SecretBox {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.getOrNull()
     }
 }

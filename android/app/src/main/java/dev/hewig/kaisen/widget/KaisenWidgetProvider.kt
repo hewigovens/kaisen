@@ -105,11 +105,7 @@ class KaisenWidgetProvider : AppWidgetProvider() {
             if (prepare == null) {
                 context.startForegroundService(Intent(context, KaisenVpnService::class.java))
             } else {
-                context.startActivity(
-                    Intent(context, MainActivity::class.java)
-                        .putExtra(MainActivity.EXTRA_CONNECT, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                context.startActivity(MainActivity.connectIntent(context))
             }
         }
         updateAll(context)

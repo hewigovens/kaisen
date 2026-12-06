@@ -6,6 +6,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encodeToString
@@ -58,11 +59,12 @@ data class StoredProxy(
     val password: String = "",
     val dialerProxyId: String? = null,
     val dohUrl: String = "",
+    @Transient val encryptedPasswordFallback: String? = null,
 ) {
     val displayName get() = name.ifBlank { host }
 
     fun profile(nameById: Map<String, String>) = ProxyProfile(
-        name = displayName,
+        name = nameById.getValue(id),
         host = host,
         port = port.toUShort(),
         protocol = protocol,
@@ -115,12 +117,13 @@ data class Settings(
     val bypassCN: Boolean = false,
     val bypassJP: Boolean = false,
     val rules: List<StoredRule> = emptyList(),
+    @Transient val encryptedAuthKeyFallback: String? = null,
 ) {
     val proxy get() = profiles.firstOrNull { it.id == selected }
 
     fun config(context: Context): KaisenConfig {
         val validProfiles = profiles.filter { it.host.isNotBlank() }
-        val nameById = validProfiles.associate { it.id to it.displayName }
+        val nameById = validProfiles.uniqueFfiNames()
         val ffiProfiles = validProfiles.map { it.profile(nameById) }
 
         val compiledRules = buildList {
@@ -162,7 +165,7 @@ data class Settings(
             tailnetProxy = tailnetProxy,
             defaultProxy = null,
             proxyProfiles = ffiProfiles,
-            defaultProxyName = proxy?.takeIf { it.host.isNotBlank() }?.displayName,
+            defaultProxyName = proxy?.takeIf { it.host.isNotBlank() }?.let { nameById[it.id] },
             rules = compiledRules,
             geoipDbPath = geoipPath,
             bypassDomains = bypass,
@@ -174,8 +177,10 @@ data class Settings(
 
     fun save(context: Context) {
         val encrypted = copy(
-            authKey = SecretBox.encrypt(authKey),
-            profiles = profiles.map { it.copy(password = SecretBox.encrypt(it.password)) },
+            authKey = encryptOrPreserve(authKey, encryptedAuthKeyFallback),
+            profiles = profiles.map {
+                it.copy(password = encryptOrPreserve(it.password, it.encryptedPasswordFallback))
+            },
         )
         prefs(context).edit().putString("settings.v1", json.encodeToString(encrypted)).apply()
     }
@@ -183,6 +188,13 @@ data class Settings(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
         private fun prefs(context: Context) = context.getSharedPreferences("kaisen", Context.MODE_PRIVATE)
+
+        private fun encryptOrPreserve(plain: String, fallbackCiphertext: String?): String =
+            if (plain.isEmpty() && fallbackCiphertext != null) {
+                fallbackCiphertext
+            } else {
+                SecretBox.encrypt(plain)
+            }
 
         private fun deviceTailscaleHostname(): String {
             val slug = Build.MODEL
@@ -209,11 +221,37 @@ data class Settings(
         fun load(context: Context): Settings =
             prefs(context).getString("settings.v1", null)?.let { raw ->
                 runCatching { json.decodeFromString<Settings>(raw) }.getOrNull()?.let { decoded ->
+                    val authKey = SecretBox.decrypt(decoded.authKey)
                     decoded.copy(
-                        authKey = SecretBox.decrypt(decoded.authKey),
-                        profiles = decoded.profiles.map { it.copy(password = SecretBox.decrypt(it.password)) },
+                        authKey = authKey ?: "",
+                        encryptedAuthKeyFallback = if (authKey == null) decoded.authKey else null,
+                        profiles = decoded.profiles.map { profile ->
+                            val password = SecretBox.decrypt(profile.password)
+                            profile.copy(
+                                password = password ?: "",
+                                encryptedPasswordFallback = if (password == null) profile.password else null,
+                            )
+                        },
                     )
                 }
             } ?: Settings()
+    }
+}
+
+/**
+ * Builds collision-free FFI profile names so duplicate display names
+ * (e.g. two blank-named profiles for the same host) never fail core config validation.
+ */
+fun List<StoredProxy>.uniqueFfiNames(): Map<String, String> = buildMap(size) {
+    val used = HashSet<String>(size)
+    for (profile in this@uniqueFfiNames) {
+        val base = profile.displayName
+        var candidate = base
+        var suffix = 2
+        while (!used.add(candidate)) {
+            candidate = "$base ($suffix)"
+            suffix += 1
+        }
+        put(profile.id, candidate)
     }
 }
