@@ -5,7 +5,7 @@
 - `ios/KaisenApp/` — Multiplatform SwiftUI app (iOS `TabView`, macOS `NavigationSplitView` + `MenuBarExtra`) in `App/`, `State/`, and `Views/{Tunnel,Settings}/`.
 - `ios/KaisenPacketTunnel/` — `NEPacketTunnelProvider` (`dev.hewig.kaisen.tunnel`). Configures `utun` with primary `198.18.0.1/15`, secondary `10.7.0.2/24` on iOS (LocalDevVPN compatibility), virtual DNS `198.18.0.2`, and LAN/multicast `excludedRoutes`.
 - `ios/KaisenWidget/` — Interactive Home Screen / Desktop widget (`ToggleTunnelIntent`). Compiled with `-DKAISEN_WIDGET` and does **not** link `KaisenFFI` (keeps widget memory tiny).
-- `ios/Shared/` — Shared settings (`KaisenProfileSettings.swift`), Keychain/App Group storage, `TunnelControl.swift`, and iCloud Sync (`KaisenCloudSync.swift`).
+- `ios/Shared/` — Shared settings (`KaisenProfileSettings.swift`), Keychain/App Group storage, and `TunnelControl.swift`. iCloud Sync lives in `ios/KaisenApp/State/CloudSyncManager.swift`.
 - **App Groups:** `group.dev.hewig.kaisen` on iOS, `$(TeamIdentifierPrefix)group.dev.hewig.kaisen` on macOS.
 
 ## UniFFI Swift Conventions

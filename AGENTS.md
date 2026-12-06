@@ -41,7 +41,7 @@ Choose the smallest validation that exercises the changed behavior:
 
 ```bash
 cargo test -p <crate>                                           # focused Rust crate tests
-cargo test -p kaisen-ffi --features native-tailscale            # FFI + Tailscale feature
+cargo test -p kaisen-ffi                                        # FFI default features (no Tailscale)
 cargo run -p kaisen-cli -- probe-proxy [--h3] ifconfig.me:80    # live HTTP/2 or HTTP/3 probe
 ./scripts/build-ios.sh                                          # only when UniFFI / Rust FFI changed
 ./scripts/build-android.sh                                      # only when UniFFI / Rust FFI changed
@@ -71,7 +71,7 @@ Re-read the **whole diff**, not just the last edit, and run two rounds:
 
 ## Code Organization
 
-- **Rust:** Prefer folder modules over long single files (e.g. `crates/proxy/src/h3/{mod,framing,outbound}.rs`). Keep `mod.rs` and `lib.rs` thin (module declarations and `pub use` only). Put all `use` declarations at module top. Use `pub(crate)` / `pub(super)`, never path-scoped `pub(in ...)`.
+- **Rust:** Prefer folder modules over long single files (e.g. `crates/proxy/src/h3/{mod,framing,outbound,stream}.rs`). Keep `mod.rs` and `lib.rs` thin (module declarations and `pub use` only). Put all `use` declarations at module top. Use `pub(crate)` / `pub(super)`, never path-scoped `pub(in ...)`.
 - **Swift:** Keep shared settings/constants in `ios/Shared/` and organize views under `ios/KaisenApp/Views/{Tunnel,Settings}/`. Guard FFI-only extensions with `#if !KAISEN_WIDGET` since `KaisenWidget` does not link `KaisenFFI`.
 - **Kotlin:** Keep data/serialization in `data/`, VPN lifecycle in `vpn/`, and Compose screens/dialogs in `ui/`.
 

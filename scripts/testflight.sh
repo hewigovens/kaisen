@@ -22,10 +22,20 @@ done
 load_env() {
   local env_file="${TESTFLIGHT_ENV_FILE:-$ROOT_DIR/.env}"
   if [[ -f "$env_file" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$env_file"
-    set +a
+    local line key val
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(ASC_KEY_ID|ASC_ISSUER_ID|ASC_PRIVATE_KEY_PATH|ASC_APP_ID|APP_STORE_CONNECT_KEY_ID|APP_STORE_CONNECT_ISSUER_ID|APP_STORE_CONNECT_KEY_PATH|TESTFLIGHT_GROUP)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]] || continue
+      key="${BASH_REMATCH[2]}"
+      val="${BASH_REMATCH[3]}"
+      if [[ "$val" =~ ^\".*\"$ || "$val" =~ ^\'.*\'$ ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+      val="${val//\$HOME/$HOME}"
+      val="${val//\$\{HOME\}/$HOME}"
+      if [[ -z "${!key:-}" ]]; then
+        export "$key=$val"
+      fi
+    done < "$env_file"
   fi
 
   if [[ -z "${ASC_KEY_ID:-}" && -n "${APP_STORE_CONNECT_KEY_ID:-}" ]]; then
@@ -56,7 +66,7 @@ resolve_app_id() {
     return
   fi
 
-  asc apps list --bundle-id "$BUNDLE_ID" --output json 2>/dev/null | python3 -c '
+  asc apps list --bundle-id "$BUNDLE_ID" --output json | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
 items = data.get("data") or []

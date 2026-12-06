@@ -4,7 +4,7 @@
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by Xcode and Gradle (`./scripts/build-geoip.sh`).
 - `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and LocalDevVPN L3 reflector (`stack/packet.rs`).
-- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation.
+- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation.
 - `crates/local-dev` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
 - `crates/ffi-bridge` — UniFFI 0.33 exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `ProxyProtocol`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`), `start_with_device` for non-fd TUNs, and `uniffi-bindgen` behind `--features bindgen-cli`.
@@ -37,7 +37,7 @@
 ### 4. Loop Prevention & LAN Discovery
 
 - Every outbound socket created in `DirectOutbound`, `H2ProxyOutbound`, `H3ProxyOutbound` (`bind_udp_protected`), and `LazyDnsResolver` must use `socket2::Socket` and call `SocketProtector::protect_fd(raw_fd)` **before** `connect()` / `bind()`.
-- Exclude LAN/multicast routes (`192.168.0.0/16`, `172.16.0.0/12`, `224.0.0.0/4`, `255.255.255.255/32`) on both iOS (`NEIPv4Settings.excludedRoutes`) and Android 13+ (`VpnService.Builder`) so local discovery (LocalSend / mDNS) keeps working.
+- Exclude LAN/multicast routes (`192.168.0.0/16`, `172.16.0.0/12`, `224.0.0.0/4`; plus `255.255.255.255/32` on Android 13+) on iOS (`NEIPv4Settings.excludedRoutes`) and Android (`VpnService.Builder`) so local discovery (LocalSend / mDNS) keeps working.
 
 ### 5. HTTP/2 & HTTP/3 Proxy Protocol Strictness
 
@@ -64,5 +64,5 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo xwin clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 cargo test --workspace
-cargo test -p kaisen-ffi --features native-tailscale
+cargo test -p kaisen-ffi
 ```

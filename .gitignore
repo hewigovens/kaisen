@@ -7,6 +7,10 @@ xcuserdata/
 *.xcuserstate
 .DS_Store
 .env
+.env.*
 android/keystore.properties
 *.jks
 *.keystore
+*.p8
+*.p12
+*.mobileprovision
