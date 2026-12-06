@@ -5,32 +5,51 @@ use std::collections::VecDeque;
 pub const MTU: usize = 1500;
 const MAX_QUEUED_PACKETS: usize = 256;
 
-/// In-memory `smoltcp::phy::Device` bridging raw IP packets between `AsyncTun` and `smoltcp`.
-pub(super) struct VirtualTunDevice {
+/// In-memory `smoltcp::phy::Device` bridging raw IP packets between a TUN / L3 tunnel
+/// (OS `AsyncTun`, Wintun, or a future WireGuard L3 peer) and `smoltcp`.
+pub struct VirtualTunDevice {
+    mtu: usize,
     rx_queue: VecDeque<Vec<u8>>,
-    pub(super) tx_queue: VecDeque<Vec<u8>>,
+    tx_queue: VecDeque<Vec<u8>>,
+}
+
+impl Default for VirtualTunDevice {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl VirtualTunDevice {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
+        Self::with_mtu(MTU)
+    }
+
+    pub fn with_mtu(mtu: usize) -> Self {
         Self {
+            mtu,
             rx_queue: VecDeque::with_capacity(64),
             tx_queue: VecDeque::with_capacity(64),
         }
     }
 
-    pub(super) fn push_rx(&mut self, pkt: Vec<u8>) {
+    pub fn push_rx(&mut self, pkt: Vec<u8>) {
         if self.rx_queue.len() < MAX_QUEUED_PACKETS {
             self.rx_queue.push_back(pkt);
         }
     }
 
-    pub(super) fn pop_tx(&mut self) -> Option<Vec<u8>> {
+    pub fn push_tx(&mut self, pkt: Vec<u8>) {
+        if self.tx_queue.len() < MAX_QUEUED_PACKETS {
+            self.tx_queue.push_back(pkt);
+        }
+    }
+
+    pub fn pop_tx(&mut self) -> Option<Vec<u8>> {
         self.tx_queue.pop_front()
     }
 }
 
-pub(super) struct VecRxToken(Vec<u8>);
+pub struct VecRxToken(Vec<u8>);
 
 impl RxToken for VecRxToken {
     fn consume<R, F>(self, f: F) -> R
@@ -41,7 +60,7 @@ impl RxToken for VecRxToken {
     }
 }
 
-pub(super) struct VecTxToken<'a>(&'a mut VecDeque<Vec<u8>>);
+pub struct VecTxToken<'a>(&'a mut VecDeque<Vec<u8>>);
 
 impl<'a> TxToken for VecTxToken<'a> {
     fn consume<R, F>(self, len: usize, f: F) -> R
@@ -76,7 +95,7 @@ impl Device for VirtualTunDevice {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ip;
-        caps.max_transmission_unit = MTU;
+        caps.max_transmission_unit = self.mtu;
         caps
     }
 }

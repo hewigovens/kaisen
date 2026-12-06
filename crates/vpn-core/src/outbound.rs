@@ -213,7 +213,8 @@ pub async fn connect_tcp_protected(
 }
 
 /// Bind a non-blocking UDP socket and protect it against VPN routing loops
-/// before binding/sending. Used by `DirectOutbound` and QUIC (`H3ProxyOutbound`).
+/// before binding/sending. Shared by `DirectOutbound`, QUIC (`H3ProxyOutbound`),
+/// and future UDP transports (e.g. WireGuard).
 pub fn bind_udp_protected(
     is_ipv6: bool,
     protector: Option<&dyn SocketProtector>,
