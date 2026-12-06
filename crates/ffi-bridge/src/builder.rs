@@ -2,7 +2,9 @@ use crate::log_buffer;
 use crate::types::{
     KaisenError, ProxyProfile, ProxyValidationResult, RoutingRuleConfig, RuleActionKind, RuleKind,
 };
-use kaisen_proxy::{DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound, ProxyProtocol};
+use kaisen_proxy::{
+    AutoProxyOutbound, DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound, ProxyProtocol,
+};
 use kaisen_vpn_core::outbound::{Outbound, SocketProtector as CoreSocketProtector, TargetAddr};
 use kaisen_vpn_core::router::IpCidr;
 use kaisen_vpn_core::rules::{
@@ -52,6 +54,21 @@ fn build_proxy_outbound(
             let outbound =
                 H3ProxyOutbound::new(cfg, protector).map_err(|e| KaisenError::InvalidConfig {
                     reason: format!("failed to initialize HTTP/3 proxy '{}': {e}", profile.name),
+                })?;
+            Ok(Arc::new(outbound))
+        }
+        ProxyProtocol::Auto => {
+            if dialer.is_some() {
+                return Err(KaisenError::InvalidConfig {
+                    reason: format!(
+                        "Auto (H3 -> H2) proxy '{}' cannot chain through another dialer_proxy",
+                        profile.name
+                    ),
+                });
+            }
+            let outbound =
+                AutoProxyOutbound::new(cfg, protector).map_err(|e| KaisenError::InvalidConfig {
+                    reason: format!("failed to initialize Auto proxy '{}': {e}", profile.name),
                 })?;
             Ok(Arc::new(outbound))
         }
@@ -265,7 +282,10 @@ async fn probe_with_fallback(
     target: TargetAddr,
 ) -> Result<ProbeOutcome, (u32, String)> {
     let total_start = std::time::Instant::now();
-    let primary_timeout = if requested_protocol == ProxyProtocol::Http3 {
+    let primary_timeout = if matches!(
+        requested_protocol,
+        ProxyProtocol::Http3 | ProxyProtocol::Auto
+    ) {
         H3_PROBE_TIMEOUT
     } else {
         H2_PROBE_TIMEOUT
@@ -279,7 +299,14 @@ async fn probe_with_fallback(
                     return Err((elapsed_ms(total_start), primary_err));
                 };
                 match probe_connect(h2.as_ref(), target, H2_PROBE_TIMEOUT).await {
-                    Ok(ms) => (ProxyProtocol::Http2, ms, true),
+                    Ok(ms) => {
+                        let resolved = if requested_protocol == ProxyProtocol::Auto {
+                            ProxyProtocol::Auto
+                        } else {
+                            ProxyProtocol::Http2
+                        };
+                        (resolved, ms, true)
+                    }
                     Err(h2_err) => {
                         return Err((
                             elapsed_ms(total_start),
@@ -310,14 +337,22 @@ async fn probe_with_fallback(
 
 fn format_validation_message(outcome: &ProbeOutcome) -> String {
     let base = if outcome.fell_back {
-        format!(
-            "HTTP/3 unavailable; fell back to HTTP/2 ({} ms)",
-            outcome.latency_ms
-        )
+        if outcome.resolved_protocol == ProxyProtocol::Auto {
+            format!(
+                "HTTP/3 unavailable; using HTTP/2 (Auto, {} ms)",
+                outcome.latency_ms
+            )
+        } else {
+            format!(
+                "HTTP/3 unavailable; fell back to HTTP/2 ({} ms)",
+                outcome.latency_ms
+            )
+        }
     } else {
         let proto = match outcome.resolved_protocol {
             ProxyProtocol::Http2 => "HTTP/2",
             ProxyProtocol::Http3 => "HTTP/3",
+            ProxyProtocol::Auto => "HTTP/3 (Auto)",
         };
         format!("Connected via {proto} ({} ms)", outcome.latency_ms)
     };
@@ -362,13 +397,21 @@ pub fn validate_proxy_profile(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
-    let fallback_h2 = if requested_protocol == ProxyProtocol::Http3 {
+    let fallback_h2 = if matches!(
+        requested_protocol,
+        ProxyProtocol::Http3 | ProxyProtocol::Auto
+    ) {
         let mut h2_profile = profile.clone();
         h2_profile.protocol = ProxyProtocol::Http2;
         build_proxy_outbound(&h2_profile, None, None).ok()
     } else {
         None
     };
+
+    // For Auto validation, probe H3 directly as primary so we know whether H3 or H2 answered.
+    if requested_protocol == ProxyProtocol::Auto {
+        profile.protocol = ProxyProtocol::Http3;
+    }
 
     let mut profiles: Vec<ProxyProfile> = all_profiles
         .into_iter()

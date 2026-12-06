@@ -526,15 +526,17 @@ mod tests {
 
     #[test]
     fn test_http3_proxy_profile_and_chaining_rules() {
-        // Standalone HTTP/3 profile and HTTP/2 exit chained over HTTP/3 entry should succeed.
+        // Standalone HTTP/3, Auto, and HTTP/2 exit chained over HTTP/3 entry should succeed.
         let mut h3_entry = sample_proxy("jp-h3", "jp.example.com", None);
         h3_entry.protocol = ProxyProtocol::Http3;
+        let mut auto_proxy = sample_proxy("sg-auto", "sg.example.com", None);
+        auto_proxy.protocol = ProxyProtocol::Auto;
         let h2_exit = sample_proxy("us-h2", "us.example.com", Some("jp-h3"));
 
         let mut cfg = base_config();
         cfg.default_proxy = None;
-        cfg.proxy_profiles = vec![h2_exit, h3_entry.clone()];
-        cfg.default_proxy_name = Some("us-h2".to_string());
+        cfg.proxy_profiles = vec![h2_exit, h3_entry.clone(), auto_proxy];
+        cfg.default_proxy_name = Some("sg-auto".to_string());
         let engine = KaisenEngine::new(cfg, None).unwrap();
         engine.stop();
 

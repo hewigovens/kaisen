@@ -60,7 +60,7 @@ internal fun ProxyEditor(
                 {
                     draft = draft.copy(
                         protocol = proto,
-                        dialerProxyId = if (proto == ProxyProtocol.HTTP3) null else draft.dialerProxyId,
+                        dialerProxyId = if (proto != ProxyProtocol.HTTP2) null else draft.dialerProxyId,
                     )
                 },
             )

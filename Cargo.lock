@@ -1561,6 +1561,7 @@ dependencies = [
  "h2",
  "http",
  "kaisen-vpn-core",
+ "parking_lot",
  "quinn",
  "rcgen",
  "rustls",

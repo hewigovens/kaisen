@@ -5,17 +5,19 @@ import Foundation
 enum ProxyProtocol: Equatable, Hashable {
     case http2
     case http3
+    case auto
 }
 #endif
 
 extension ProxyProtocol: Codable, CaseIterable, Identifiable {
-    public static var allCases: [ProxyProtocol] { [.http2, .http3] }
+    public static var allCases: [ProxyProtocol] { [.auto, .http2, .http3] }
     public var id: String { rawValueString }
 
     private var rawValueString: String {
         switch self {
         case .http2: return "http2"
         case .http3: return "http3"
+        case .auto: return "auto"
         }
     }
 
@@ -24,6 +26,7 @@ extension ProxyProtocol: Codable, CaseIterable, Identifiable {
         let raw = try container.decode(String.self)
         switch raw {
         case "http3": self = .http3
+        case "auto": self = .auto
         default: self = .http2
         }
     }
@@ -37,6 +40,7 @@ extension ProxyProtocol: Codable, CaseIterable, Identifiable {
         switch self {
         case .http2: return "HTTP/2"
         case .http3: return "HTTP/3 (QUIC)"
+        case .auto: return "Auto (H3 → H2)"
         }
     }
 
@@ -44,6 +48,7 @@ extension ProxyProtocol: Codable, CaseIterable, Identifiable {
         switch self {
         case .http2: return "H2"
         case .http3: return "H3"
+        case .auto: return "Auto"
         }
     }
 }
@@ -119,7 +124,7 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
             sni: sni.isEmpty ? nil : sni,
             username: username.isEmpty ? nil : username,
             password: password.isEmpty ? nil : password,
-            dialerProxy: protocolKind == .http3 ? nil : dialerProxyID.flatMap { nameByID[$0] },
+            dialerProxy: protocolKind == .http2 ? dialerProxyID.flatMap { nameByID[$0] } : nil,
             dohUrl: trimmedDoh.isEmpty ? nil : trimmedDoh
         )
     }

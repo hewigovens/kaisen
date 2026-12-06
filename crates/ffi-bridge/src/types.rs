@@ -17,6 +17,7 @@ pub enum KaisenError {
 pub enum ProxyProtocol {
     Http2,
     Http3,
+    Auto,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

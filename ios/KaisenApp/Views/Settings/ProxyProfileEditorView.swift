@@ -94,7 +94,7 @@ struct ProxyProfileFieldsForm: View {
                     }
                 }
                 .onChange(of: profile.protocolKind) { _, newValue in
-                    if newValue == .http3 {
+                    if newValue != .http2 {
                         profile.dialerProxyID = nil
                     }
                 }

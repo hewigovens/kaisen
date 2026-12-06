@@ -24,12 +24,14 @@ val ProxyProtocol.label: String
     get() = when (this) {
         ProxyProtocol.HTTP2 -> "HTTP/2"
         ProxyProtocol.HTTP3 -> "HTTP/3 (QUIC)"
+        ProxyProtocol.AUTO -> "Auto (H3 → H2)"
     }
 
 val ProxyProtocol.shortLabel: String
     get() = when (this) {
         ProxyProtocol.HTTP2 -> "H2"
         ProxyProtocol.HTTP3 -> "H3"
+        ProxyProtocol.AUTO -> "Auto"
     }
 
 object ProxyProtocolSerializer : KSerializer<ProxyProtocol> {
@@ -38,6 +40,7 @@ object ProxyProtocolSerializer : KSerializer<ProxyProtocol> {
     override fun deserialize(decoder: Decoder): ProxyProtocol =
         when (decoder.decodeString().uppercase()) {
             "HTTP3" -> ProxyProtocol.HTTP3
+            "AUTO" -> ProxyProtocol.AUTO
             else -> ProxyProtocol.HTTP2
         }
 }
@@ -66,7 +69,7 @@ data class StoredProxy(
         sni = sni.ifBlank { null },
         username = username.ifEmpty { null },
         password = password.ifEmpty { null },
-        dialerProxy = if (protocol == ProxyProtocol.HTTP3) null else dialerProxyId?.let { nameById[it] },
+        dialerProxy = if (protocol == ProxyProtocol.HTTP2) dialerProxyId?.let { nameById[it] } else null,
         dohUrl = dohUrl.trim().ifBlank { null },
     )
 }

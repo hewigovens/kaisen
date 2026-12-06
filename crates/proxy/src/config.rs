@@ -10,6 +10,8 @@ pub enum ProxyProtocol {
     #[default]
     Http2,
     Http3,
+    /// Prefer HTTP/3 (QUIC), transparently falling back to HTTP/2 when QUIC is unavailable.
+    Auto,
 }
 
 /// Flow-control window sizes for HTTP/2 streams and connections.
