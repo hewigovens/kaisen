@@ -1,6 +1,7 @@
 package dev.hewig.kaisen.ui
 
 import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -13,6 +14,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import uniffi.kaisen_ffi.clearRecentLogs
 import uniffi.kaisen_ffi.getRecentLogs
 
@@ -45,9 +50,16 @@ fun DebugLogsScreen(onBack: () -> Unit) {
                     ) { Text("Copy") }
                     TextButton(
                         onClick = {
+                            val dir = File(context.cacheDir, "logs").apply { mkdirs() }
+                            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                            val file = File(dir, "kaisen-$stamp.log").apply {
+                                writeText(logs.joinToString("\n"))
+                            }
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, logs.joinToString("\n"))
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             context.startActivity(Intent.createChooser(intent, "Share Debug Logs"))
                         },

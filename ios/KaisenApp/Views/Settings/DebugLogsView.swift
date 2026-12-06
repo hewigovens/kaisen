@@ -1,4 +1,20 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct KaisenLogFile: Transferable {
+    let text: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .log) { file in
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let name = "kaisen-\(formatter.string(from: Date())).log"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try file.text.write(to: url, atomically: true, encoding: .utf8)
+            return SentTransferredFile(url)
+        }
+    }
+}
 
 struct DebugLogsView: View {
     let manager: TunnelManager
@@ -60,7 +76,10 @@ struct DebugLogsView: View {
             }
 
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: logs.joined(separator: "\n")) {
+                ShareLink(
+                    item: KaisenLogFile(text: logs.joined(separator: "\n")),
+                    preview: SharePreview("kaisen.log", image: Image(systemName: "doc.text"))
+                ) {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .disabled(logs.isEmpty)
