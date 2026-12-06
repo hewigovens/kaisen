@@ -223,6 +223,9 @@ struct ProxyProfileFieldsForm: View {
             let ffiTarget = current.toFfiProfile(nameByID: nameByID)
             let result = validateProxy(profile: ffiTarget, allProfiles: ffiOthers)
             await MainActor.run {
+                if result.ok && result.resolvedProtocol != profile.protocolKind {
+                    profile.protocolKind = result.resolvedProtocol
+                }
                 validationResult = result
                 validating = false
             }

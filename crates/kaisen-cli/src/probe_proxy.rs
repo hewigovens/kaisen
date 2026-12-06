@@ -1,4 +1,5 @@
 use crate::dotenv::parse_target;
+use kaisen_ffi::{validate_proxy, ProxyProfile, ProxyProtocol};
 use kaisen_proxy::{DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
 use kaisen_vpn_core::rules::{decode_first_a_record, encode_dns_a_query, DnsTransport};
@@ -19,6 +20,58 @@ pub async fn run_doh(
     let ip = decode_first_a_record(&resp)
         .ok_or_else(|| format!("no A record returned for '{domain}'"))?;
     println!("DoH {url} -> {domain} = {ip} in {:?}", t0.elapsed());
+    Ok(())
+}
+
+pub async fn run_validate(force_h3: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let host = env::var("KAISEN_PROXY_HOST")
+        .map_err(|_| "KAISEN_PROXY_HOST is required (set in .env or shell)")?;
+    let port: u16 = env::var("KAISEN_PROXY_PORT")
+        .or_else(|_| env::var("KAISEN_PORT"))
+        .unwrap_or_else(|_| "443".to_string())
+        .parse()?;
+    let use_h3 = force_h3
+        || matches!(
+            env::var("KAISEN_PROXY_H3").ok().as_deref(),
+            Some("1" | "true" | "yes")
+        )
+        || matches!(
+            env::var("KAISEN_PROXY_PROTOCOL")
+                .ok()
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("h3" | "http3" | "quic")
+        );
+
+    let profile = ProxyProfile {
+        name: "cli-validate".to_string(),
+        host: host.clone(),
+        port,
+        protocol: if use_h3 {
+            ProxyProtocol::Http3
+        } else {
+            ProxyProtocol::Http2
+        },
+        sni: env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty()),
+        username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
+        password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),
+        dialer_proxy: None,
+        doh_url: env::var("KAISEN_DOH_URL").ok().filter(|s| !s.is_empty()),
+    };
+
+    println!(
+        "Validating {host}:{port} via FFI (requested {:?})...",
+        profile.protocol
+    );
+    let result = tokio::task::spawn_blocking(move || validate_proxy(profile, vec![])).await?;
+    println!(
+        "ok={} resolved={:?} latency={}ms message={}",
+        result.ok, result.resolved_protocol, result.latency_ms, result.message
+    );
+    if !result.ok {
+        return Err(result.message.into());
+    }
     Ok(())
 }
 

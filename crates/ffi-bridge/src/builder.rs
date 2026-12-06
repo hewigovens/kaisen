@@ -217,8 +217,121 @@ pub(crate) fn compile_rules(
     Ok(CompiledRuleSet::compile(rules, geoip_table))
 }
 
+const H2_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+const H3_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+struct ProbeOutcome {
+    resolved_protocol: ProxyProtocol,
+    latency_ms: u32,
+    fell_back: bool,
+    doh_ok: bool,
+}
+
+fn elapsed_ms(start: std::time::Instant) -> u32 {
+    start.elapsed().as_millis().min(u32::MAX as u128) as u32
+}
+
+async fn probe_connect(
+    outbound: &dyn Outbound,
+    target: TargetAddr,
+    timeout: std::time::Duration,
+) -> Result<u32, String> {
+    let start = std::time::Instant::now();
+    match tokio::time::timeout(timeout, outbound.dial_tcp(target)).await {
+        Ok(Ok(_stream)) => Ok(elapsed_ms(start)),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("Timed out after {}s", timeout.as_secs())),
+    }
+}
+
+async fn probe_doh(url: &str) -> Result<(), String> {
+    let doh = DohClient::new(url, None).map_err(|e| format!("DoH config error: {e}"))?;
+    let query = encode_dns_a_query(0x4b53, "example.com");
+    let resp = doh
+        .query(&query)
+        .await
+        .map_err(|e| format!("Proxy OK, but DoH failed: {e}"))?;
+    if decode_first_a_record(&resp).is_none() {
+        return Err("Proxy OK, but DoH returned no A record".to_string());
+    }
+    Ok(())
+}
+
+async fn probe_with_fallback(
+    requested_protocol: ProxyProtocol,
+    primary: Arc<dyn Outbound>,
+    fallback_h2: Option<Arc<dyn Outbound>>,
+    doh_url: Option<String>,
+    target: TargetAddr,
+) -> Result<ProbeOutcome, (u32, String)> {
+    let total_start = std::time::Instant::now();
+    let primary_timeout = if requested_protocol == ProxyProtocol::Http3 {
+        H3_PROBE_TIMEOUT
+    } else {
+        H2_PROBE_TIMEOUT
+    };
+
+    let (resolved_protocol, latency_ms, fell_back) =
+        match probe_connect(primary.as_ref(), target.clone(), primary_timeout).await {
+            Ok(ms) => (requested_protocol, ms, false),
+            Err(primary_err) => {
+                let Some(h2) = fallback_h2 else {
+                    return Err((elapsed_ms(total_start), primary_err));
+                };
+                match probe_connect(h2.as_ref(), target, H2_PROBE_TIMEOUT).await {
+                    Ok(ms) => (ProxyProtocol::Http2, ms, true),
+                    Err(h2_err) => {
+                        return Err((
+                            elapsed_ms(total_start),
+                            format!(
+                                "HTTP/3 failed ({primary_err}); HTTP/2 fallback failed ({h2_err})"
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
+
+    let doh_ok = match doh_url.as_deref() {
+        Some(url) => {
+            probe_doh(url).await.map_err(|e| (latency_ms, e))?;
+            true
+        }
+        None => false,
+    };
+
+    Ok(ProbeOutcome {
+        resolved_protocol,
+        latency_ms,
+        fell_back,
+        doh_ok,
+    })
+}
+
+fn format_validation_message(outcome: &ProbeOutcome) -> String {
+    let base = if outcome.fell_back {
+        format!(
+            "HTTP/3 unavailable; fell back to HTTP/2 ({} ms)",
+            outcome.latency_ms
+        )
+    } else {
+        let proto = match outcome.resolved_protocol {
+            ProxyProtocol::Http2 => "HTTP/2",
+            ProxyProtocol::Http3 => "HTTP/3",
+        };
+        format!("Connected via {proto} ({} ms)", outcome.latency_ms)
+    };
+    if outcome.doh_ok {
+        format!("{base} · DoH OK")
+    } else {
+        base
+    }
+}
+
 /// Validate an HTTP/2 or HTTP/3 proxy profile (including any `dialer_proxy` chain in `all_profiles`)
-/// by performing a live TLS/QUIC + `CONNECT` probe with a 6-second timeout.
+/// by performing a live TLS/QUIC + `CONNECT` probe. When validating an `Http3` profile against a
+/// server that does not support QUIC, automatically falls back to probing `Http2` and reports
+/// `resolved_protocol = ProxyProtocol::Http2`.
 pub fn validate_proxy_profile(
     mut profile: ProxyProfile,
     all_profiles: Vec<ProxyProfile>,
@@ -226,16 +339,20 @@ pub fn validate_proxy_profile(
     log_buffer::init_logging();
     kaisen_proxy::ensure_crypto_provider();
 
+    let requested_protocol = profile.protocol;
+    let fail = |latency_ms, message| ProxyValidationResult {
+        ok: false,
+        latency_ms,
+        message,
+        resolved_protocol: requested_protocol,
+    };
+
     if profile.name.trim().is_empty() {
         profile.name = profile.host.trim().to_string();
     }
     let target_name = profile.name.trim().to_string();
     if profile.host.trim().is_empty() || profile.port == 0 {
-        return ProxyValidationResult {
-            ok: false,
-            latency_ms: 0,
-            message: "Invalid host or port".to_string(),
-        };
+        return fail(0, "Invalid host or port".to_string());
     }
 
     let doh_url = profile
@@ -245,6 +362,14 @@ pub fn validate_proxy_profile(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
+    let fallback_h2 = if requested_protocol == ProxyProtocol::Http3 {
+        let mut h2_profile = profile.clone();
+        h2_profile.protocol = ProxyProtocol::Http2;
+        build_proxy_outbound(&h2_profile, None, None).ok()
+    } else {
+        None
+    };
+
     let mut profiles: Vec<ProxyProfile> = all_profiles
         .into_iter()
         .filter(|p| p.name.trim() != target_name && !p.host.trim().is_empty())
@@ -253,79 +378,106 @@ pub fn validate_proxy_profile(
 
     let proxy_map = match build_proxy_map(&profiles, None) {
         Ok(m) => m,
-        Err(e) => {
-            return ProxyValidationResult {
-                ok: false,
-                latency_ms: 0,
-                message: e.to_string(),
-            };
-        }
+        Err(e) => return fail(0, e.to_string()),
     };
 
     let Some(outbound) = proxy_map.get(&target_name).cloned() else {
-        return ProxyValidationResult {
-            ok: false,
-            latency_ms: 0,
-            message: "Failed to build proxy profile".to_string(),
-        };
+        return fail(0, "Failed to build proxy profile".to_string());
     };
 
     let rt = match RuntimeBuilder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
-        Err(e) => {
-            return ProxyValidationResult {
-                ok: false,
-                latency_ms: 0,
-                message: format!("Runtime error: {e}"),
-            };
-        }
+        Err(e) => return fail(0, format!("Runtime error: {e}")),
     };
 
-    let start = std::time::Instant::now();
-    let probe_target = TargetAddr::Domain("example.com".to_string(), 443);
-    let res = rt.block_on(async move {
-        let connect_res = tokio::time::timeout(
-            std::time::Duration::from_secs(6),
-            outbound.dial_tcp(probe_target),
-        )
-        .await;
-        let _stream = match connect_res {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => return Err(e.to_string()),
-            Err(_) => return Err("Timed out after 6s".to_string()),
-        };
+    let target = TargetAddr::Domain("example.com".to_string(), 443);
+    match rt.block_on(probe_with_fallback(
+        requested_protocol,
+        outbound,
+        fallback_h2,
+        doh_url,
+        target,
+    )) {
+        Ok(outcome) => ProxyValidationResult {
+            ok: true,
+            latency_ms: outcome.latency_ms,
+            message: format_validation_message(&outcome),
+            resolved_protocol: outcome.resolved_protocol,
+        },
+        Err((latency_ms, msg)) => fail(latency_ms, msg),
+    }
+}
 
-        if let Some(url) = doh_url {
-            let doh = DohClient::new(&url, None).map_err(|e| format!("DoH config error: {e}"))?;
-            let query = encode_dns_a_query(0x4b53, "example.com");
-            let resp = doh
-                .query(&query)
-                .await
-                .map_err(|e| format!("Proxy OK, but DoH failed: {e}"))?;
-            if decode_first_a_record(&resp).is_none() {
-                return Err("Proxy OK, but DoH returned no A record".to_string());
-            }
-            return Ok(true);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use kaisen_vpn_core::outbound::AsyncReadWrite;
+    use std::io;
+
+    struct StubOutbound {
+        fail_msg: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl Outbound for StubOutbound {
+        fn name(&self) -> &str {
+            "stub"
         }
-        Ok(false)
-    });
-    let elapsed_ms = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
 
-    match res {
-        Ok(true) => ProxyValidationResult {
-            ok: true,
-            latency_ms: elapsed_ms,
-            message: format!("Connected ({elapsed_ms} ms) · DoH OK"),
-        },
-        Ok(false) => ProxyValidationResult {
-            ok: true,
-            latency_ms: elapsed_ms,
-            message: format!("Connected ({elapsed_ms} ms)"),
-        },
-        Err(msg) => ProxyValidationResult {
-            ok: false,
-            latency_ms: elapsed_ms,
-            message: msg,
-        },
+        async fn dial_tcp(&self, _target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
+            if let Some(msg) = self.fail_msg {
+                return Err(io::Error::other(msg));
+            }
+            let (client, _server) = tokio::io::duplex(64);
+            Ok(Box::new(client))
+        }
+    }
+
+    #[tokio::test]
+    async fn test_probe_with_fallback_h3_to_h2() {
+        let h3_fail: Arc<dyn Outbound> = Arc::new(StubOutbound {
+            fail_msg: Some("QUIC handshake timed out"),
+        });
+        let h2_ok: Arc<dyn Outbound> = Arc::new(StubOutbound { fail_msg: None });
+
+        let outcome = probe_with_fallback(
+            ProxyProtocol::Http3,
+            h3_fail,
+            Some(h2_ok),
+            None,
+            TargetAddr::Domain("example.com".to_string(), 443),
+        )
+        .await
+        .expect("should fall back to HTTP/2");
+
+        assert_eq!(outcome.resolved_protocol, ProxyProtocol::Http2);
+        assert!(outcome.fell_back);
+        assert!(format_validation_message(&outcome)
+            .starts_with("HTTP/3 unavailable; fell back to HTTP/2"));
+    }
+
+    #[tokio::test]
+    async fn test_probe_with_fallback_both_fail_reports_both_errors() {
+        let h3_fail: Arc<dyn Outbound> = Arc::new(StubOutbound {
+            fail_msg: Some("QUIC refused"),
+        });
+        let h2_fail: Arc<dyn Outbound> = Arc::new(StubOutbound {
+            fail_msg: Some("TLS rejected"),
+        });
+
+        let (_, err) = probe_with_fallback(
+            ProxyProtocol::Http3,
+            h3_fail,
+            Some(h2_fail),
+            None,
+            TargetAddr::Domain("example.com".to_string(), 443),
+        )
+        .await
+        .err()
+        .expect("expected combined failure");
+
+        assert!(err.contains("QUIC refused"));
+        assert!(err.contains("TLS rejected"));
     }
 }

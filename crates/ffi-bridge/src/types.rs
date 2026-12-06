@@ -135,6 +135,7 @@ pub struct ProxyValidationResult {
     pub ok: bool,
     pub latency_ms: u32,
     pub message: String,
+    pub resolved_protocol: ProxyProtocol,
 }
 
 /// Platform callback for protecting outbound sockets from VPN routing loops.

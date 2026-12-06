@@ -103,6 +103,9 @@ internal fun ProxyEditor(
                                 relayCandidates.filter { it.host.isNotBlank() }.map { it.profile(nameById) },
                             )
                         }
+                        if (res.ok && res.resolvedProtocol != draft.protocol) {
+                            draft = draft.copy(protocol = res.resolvedProtocol)
+                        }
                         validation = res
                         validating = false
                     }
