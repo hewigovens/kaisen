@@ -68,11 +68,7 @@ mod windows {
             }
         }
 
-        async fn write_packet_with_scratch(
-            &self,
-            ip_packet: &[u8],
-            _scratch: &mut Vec<u8>,
-        ) -> io::Result<usize> {
+        async fn write_packet(&self, ip_packet: &[u8]) -> io::Result<usize> {
             let len = u16::try_from(ip_packet.len()).map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,

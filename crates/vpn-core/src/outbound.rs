@@ -200,6 +200,9 @@ pub trait Outbound: Send + Sync {
         ))
     }
 
+    /// Optionally pre-establish a pooled upstream session after tunnel start or network change.
+    async fn prewarm(&self) {}
+
     /// Called when the OS reports a network interface change (e.g., Wi-Fi <-> Cellular).
     fn on_network_changed(&self) {}
 

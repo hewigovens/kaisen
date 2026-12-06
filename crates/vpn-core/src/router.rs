@@ -357,6 +357,10 @@ impl Router {
         }
     }
 
+    pub async fn prewarm(&self) {
+        self.proxy.prewarm().await;
+    }
+
     pub fn on_network_changed(&self) {
         self.local_dev.on_network_changed();
         self.tailnet.on_network_changed();

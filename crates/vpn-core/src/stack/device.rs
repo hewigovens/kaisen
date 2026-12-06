@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 
 pub const MTU: usize = 1500;
 const MAX_QUEUED_PACKETS: usize = 256;
+const MAX_PRIORITY_TX_PACKETS: usize = 512;
+const MAX_RECYCLED_BUFS: usize = 64;
 
 /// In-memory `smoltcp::phy::Device` bridging raw IP packets between a TUN / L3 tunnel
 /// (OS `AsyncTun`, Wintun, or a future WireGuard L3 peer) and `smoltcp`.
@@ -11,6 +13,8 @@ pub struct VirtualTunDevice {
     mtu: usize,
     rx_queue: VecDeque<Vec<u8>>,
     tx_queue: VecDeque<Vec<u8>>,
+    priority_tx_queue: VecDeque<Vec<u8>>,
+    free_bufs: Vec<Vec<u8>>,
 }
 
 impl Default for VirtualTunDevice {
@@ -29,6 +33,8 @@ impl VirtualTunDevice {
             mtu,
             rx_queue: VecDeque::with_capacity(64),
             tx_queue: VecDeque::with_capacity(64),
+            priority_tx_queue: VecDeque::with_capacity(32),
+            free_bufs: Vec::with_capacity(MAX_RECYCLED_BUFS),
         }
     }
 
@@ -38,14 +44,33 @@ impl VirtualTunDevice {
         }
     }
 
+    /// Queue a non-TCP reply (DNS, UDP relay, LocalDev reflection) on its own queue
+    /// so TCP TX backpressure never drops DNS/UDP replies.
     pub fn push_tx(&mut self, pkt: Vec<u8>) {
-        if self.tx_queue.len() < MAX_QUEUED_PACKETS {
-            self.tx_queue.push_back(pkt);
+        if self.priority_tx_queue.len() < MAX_PRIORITY_TX_PACKETS {
+            self.priority_tx_queue.push_back(pkt);
         }
     }
 
     pub fn pop_tx(&mut self) -> Option<Vec<u8>> {
-        self.tx_queue.pop_front()
+        self.priority_tx_queue
+            .pop_front()
+            .or_else(|| self.tx_queue.pop_front())
+    }
+
+    pub fn recycle_buf(&mut self, mut buf: Vec<u8>) {
+        if self.free_bufs.len() < MAX_RECYCLED_BUFS && buf.capacity() <= self.mtu + 64 {
+            buf.clear();
+            self.free_bufs.push(buf);
+        }
+    }
+
+    pub fn has_pending_rx(&self) -> bool {
+        !self.rx_queue.is_empty()
+    }
+
+    pub fn tx_is_full(&self) -> bool {
+        self.tx_queue.len() >= MAX_QUEUED_PACKETS
     }
 }
 
@@ -60,18 +85,23 @@ impl RxToken for VecRxToken {
     }
 }
 
-pub struct VecTxToken<'a>(&'a mut VecDeque<Vec<u8>>);
+pub struct VecTxToken<'a> {
+    tx_queue: &'a mut VecDeque<Vec<u8>>,
+    free_bufs: &'a mut Vec<Vec<u8>>,
+}
 
 impl<'a> TxToken for VecTxToken<'a> {
     fn consume<R, F>(self, len: usize, f: F) -> R
     where
         F: FnOnce(&mut [u8]) -> R,
     {
-        let mut buf = vec![0u8; len];
+        let mut buf = self
+            .free_bufs
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(len));
+        buf.resize(len, 0);
         let res = f(&mut buf);
-        if self.0.len() < MAX_QUEUED_PACKETS {
-            self.0.push_back(buf);
-        }
+        self.tx_queue.push_back(buf);
         res
     }
 }
@@ -84,12 +114,27 @@ impl Device for VirtualTunDevice {
         &mut self,
         _timestamp: SmolInstant,
     ) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        if self.tx_queue.len() >= MAX_QUEUED_PACKETS {
+            return None;
+        }
         let pkt = self.rx_queue.pop_front()?;
-        Some((VecRxToken(pkt), VecTxToken(&mut self.tx_queue)))
+        Some((
+            VecRxToken(pkt),
+            VecTxToken {
+                tx_queue: &mut self.tx_queue,
+                free_bufs: &mut self.free_bufs,
+            },
+        ))
     }
 
     fn transmit(&mut self, _timestamp: SmolInstant) -> Option<Self::TxToken<'_>> {
-        Some(VecTxToken(&mut self.tx_queue))
+        if self.tx_queue.len() >= MAX_QUEUED_PACKETS {
+            return None;
+        }
+        Some(VecTxToken {
+            tx_queue: &mut self.tx_queue,
+            free_bufs: &mut self.free_bufs,
+        })
     }
 
     fn capabilities(&self) -> DeviceCapabilities {

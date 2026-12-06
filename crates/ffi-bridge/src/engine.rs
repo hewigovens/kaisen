@@ -268,13 +268,8 @@ impl KaisenEngine {
     pub fn start(&self, tun_fd: i32) -> Result<(), KaisenError> {
         #[cfg(unix)]
         {
-            let rt = self
-                .runtime
-                .as_ref()
-                .ok_or_else(|| KaisenError::RuntimeFailed {
-                    reason: "runtime already shut down".to_string(),
-                })?;
-            let tun = rt
+            let tun = self
+                .rt()
                 .block_on(async move { AsyncTun::from_raw_fd_dup(tun_fd) })
                 .map_err(|e| KaisenError::StartFailed {
                     reason: format!("failed to wrap tun_fd {tun_fd}: {e}"),
@@ -300,24 +295,20 @@ impl KaisenEngine {
         // already exited on its own), but never for a never-started engine (e.g. failed hot-reload
         // on Android where shutting down Tailscale would clear the live engine's global dialer).
         if self.needs_shutdown.swap(false, Ordering::SeqCst) {
-            if let Some(ref rt) = self.runtime {
-                let router = Arc::clone(&self.router);
-                rt.block_on(async move {
-                    let _ =
-                        tokio::time::timeout(std::time::Duration::from_secs(2), router.shutdown())
-                            .await;
-                });
-            }
+            let router = Arc::clone(&self.router);
+            self.rt().block_on(async move {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), router.shutdown())
+                    .await;
+            });
         }
     }
 
     pub fn on_network_changed(&self) {
-        let Some(ref rt) = self.runtime else {
-            return;
-        };
-        let router = Arc::clone(&self.router);
-        let _guard = rt.enter();
-        router.on_network_changed();
+        let _guard = self.rt().enter();
+        self.router.on_network_changed();
+        if self.is_running() {
+            self.spawn_prewarm();
+        }
     }
 
     pub fn stats(&self) -> TunnelStats {
@@ -397,14 +388,19 @@ impl KaisenEngine {
 }
 
 impl KaisenEngine {
+    fn rt(&self) -> &Runtime {
+        self.runtime.as_ref().expect("runtime active until Drop")
+    }
+
+    fn spawn_prewarm(&self) {
+        let router = Arc::clone(&self.router);
+        self.rt().spawn(async move {
+            router.prewarm().await;
+        });
+    }
+
     /// Start the tunnel loop using any platform `PacketDevice` (Unix `AsyncTun` or Windows Wintun).
     pub fn start_with_device<T: PacketDevice>(&self, tun: T) -> Result<(), KaisenError> {
-        let rt = self
-            .runtime
-            .as_ref()
-            .ok_or_else(|| KaisenError::RuntimeFailed {
-                reason: "runtime already shut down".to_string(),
-            })?;
         let mut guard = self.running.lock();
         if guard.is_some() {
             return Err(KaisenError::AlreadyRunning);
@@ -418,7 +414,7 @@ impl KaisenEngine {
         let last_error_ref = Arc::clone(&self.last_error);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-        let task = rt.spawn(async move {
+        let task = self.rt().spawn(async move {
             if let Err(err) = run_tunnel_loop(tun, router, dns, stats, shutdown_rx).await {
                 warn!(error = %err, "kaisen tunnel loop exited with error");
                 *last_error_ref.lock() = Some(err.to_string());
@@ -427,6 +423,7 @@ impl KaisenEngine {
         });
 
         self.needs_shutdown.store(true, Ordering::SeqCst);
+        self.spawn_prewarm();
         *guard = Some(RunningTunnel { shutdown_tx, task });
         Ok(())
     }
@@ -601,11 +598,7 @@ mod tests {
             ))
         }
 
-        async fn write_packet_with_scratch<'a>(
-            &'a self,
-            ip_packet: &'a [u8],
-            _scratch: &'a mut Vec<u8>,
-        ) -> std::io::Result<usize> {
+        async fn write_packet<'a>(&'a self, ip_packet: &'a [u8]) -> std::io::Result<usize> {
             Ok(ip_packet.len())
         }
     }

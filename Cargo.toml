@@ -44,3 +44,14 @@ opt-level = "z"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package]
+kaisen-vpn-core.opt-level = 3
+kaisen-proxy.opt-level = 3
+smoltcp.opt-level = 3
+h2.opt-level = 3
+quinn-proto.opt-level = 3
+quinn.opt-level = 3
+rustls.opt-level = 3
+bytes.opt-level = 3
+tokio.opt-level = 3

@@ -25,12 +25,17 @@ pub trait PacketDevice: Send + Sync + 'static {
         scratch: &'a mut [u8],
     ) -> impl Future<Output = io::Result<Vec<u8>>> + Send + 'a;
 
-    /// Write a single raw IPv4/IPv6 packet to the TUN interface, optionally reusing `scratch`.
-    fn write_packet_with_scratch<'a>(
+    /// Write a single raw IPv4/IPv6 packet to the TUN interface.
+    fn write_packet<'a>(
         &'a self,
         ip_packet: &'a [u8],
-        scratch: &'a mut Vec<u8>,
     ) -> impl Future<Output = io::Result<usize>> + Send + 'a;
+
+    /// Non-blocking read of the next available IP packet for batch draining.
+    /// Returns `Ok(None)` when no packet is immediately ready.
+    fn try_read_packet(&self, _scratch: &mut [u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
 }
 
 /// Whether the current target OS uses a 4-byte BSD `utun` protocol header.
@@ -48,24 +53,25 @@ pub fn strip_utun_header(raw: &[u8]) -> Option<&[u8]> {
     Some(&raw[4..])
 }
 
-/// Prepend the 4-byte BSD `utun` header matching the IP version nibble (`4` or `6`).
-pub fn prepend_utun_header(ip_packet: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
-    let version = ip_packet.first().map(|b| b >> 4).unwrap_or(0);
-    let header = match version {
-        4 => UTUN_HEADER_IPV4,
-        6 => UTUN_HEADER_IPV6,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("unsupported IP packet version: {version}"),
-            ))
-        }
-    };
-    out.clear();
-    out.reserve(4 + ip_packet.len());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(ip_packet);
-    Ok(())
+/// Return the 4-byte BSD `utun` header matching the IP version nibble (`4` or `6`).
+pub fn utun_header(ip_packet: &[u8]) -> io::Result<[u8; 4]> {
+    match ip_packet.first().map(|b| b >> 4).unwrap_or(0) {
+        4 => Ok(UTUN_HEADER_IPV4),
+        6 => Ok(UTUN_HEADER_IPV6),
+        v => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsupported IP packet version: {v}"),
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn parse_tun_frame(raw: &[u8]) -> Option<Vec<u8>> {
+    if USES_UTUN_HEADER {
+        strip_utun_header(raw).map(|p| p.to_vec())
+    } else {
+        Some(raw.to_vec())
+    }
 }
 
 /// Non-blocking async wrapper around an OS TUN file descriptor (`utun` on iOS/macOS, `tun` on Android/Linux).
@@ -128,16 +134,11 @@ impl AsyncTun {
                 }
             }) {
                 Ok(Ok(n)) => {
-                    let slice = &scratch[..n];
-                    if USES_UTUN_HEADER {
-                        if let Some(ip_pkt) = strip_utun_header(slice) {
-                            return Ok(ip_pkt.to_vec());
-                        }
-                        // Ignore malformed/tiny frames and keep reading.
-                        continue;
-                    } else {
-                        return Ok(slice.to_vec());
+                    if let Some(ip_pkt) = parse_tun_frame(&scratch[..n]) {
+                        return Ok(ip_pkt);
                     }
+                    // Ignore malformed/tiny frames and keep reading.
+                    continue;
                 }
                 Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(e)) => return Err(e),
@@ -146,29 +147,38 @@ impl AsyncTun {
         }
     }
 
-    /// Write a single raw IPv4/IPv6 packet to the TUN fd (prepending the 4-byte `utun` header on iOS/macOS),
-    /// reusing `scratch` to avoid per-packet heap allocations.
-    pub async fn write_packet_with_scratch(
-        &self,
-        ip_packet: &[u8],
-        scratch: &mut Vec<u8>,
-    ) -> io::Result<usize> {
-        let data: &[u8] = if USES_UTUN_HEADER {
-            prepend_utun_header(ip_packet, scratch)?;
-            scratch.as_slice()
+    /// Write a single raw IPv4/IPv6 packet to the TUN fd. On iOS/macOS (`utun`), uses `writev`
+    /// to prepend the 4-byte address family header without copying the IP payload.
+    pub async fn write_packet(&self, ip_packet: &[u8]) -> io::Result<usize> {
+        let header = if USES_UTUN_HEADER {
+            Some(utun_header(ip_packet)?)
         } else {
-            ip_packet
+            None
         };
 
         loop {
             let mut guard = self.inner.writable().await?;
             match guard.try_io(|inner| {
-                let n = unsafe {
-                    libc::write(
-                        inner.as_raw_fd(),
-                        data.as_ptr() as *const libc::c_void,
-                        data.len(),
-                    )
+                let n = if let Some(ref hdr) = header {
+                    let iovs = [
+                        libc::iovec {
+                            iov_base: hdr.as_ptr() as *mut libc::c_void,
+                            iov_len: hdr.len(),
+                        },
+                        libc::iovec {
+                            iov_base: ip_packet.as_ptr() as *mut libc::c_void,
+                            iov_len: ip_packet.len(),
+                        },
+                    ];
+                    unsafe { libc::writev(inner.as_raw_fd(), iovs.as_ptr(), 2) }
+                } else {
+                    unsafe {
+                        libc::write(
+                            inner.as_raw_fd(),
+                            ip_packet.as_ptr() as *const libc::c_void,
+                            ip_packet.len(),
+                        )
+                    }
                 };
                 if n < 0 {
                     Err(io::Error::last_os_error())
@@ -183,11 +193,30 @@ impl AsyncTun {
         }
     }
 
-    /// Write a single raw IPv4/IPv6 packet to the TUN fd.
-    pub async fn write_packet(&self, ip_packet: &[u8]) -> io::Result<usize> {
-        let mut scratch = Vec::new();
-        self.write_packet_with_scratch(ip_packet, &mut scratch)
-            .await
+    /// Non-blocking single-packet read for batch draining after `read_packet` wakes.
+    pub fn try_read_packet(&self, scratch: &mut [u8]) -> io::Result<Option<Vec<u8>>> {
+        loop {
+            let n = unsafe {
+                libc::read(
+                    self.inner.as_raw_fd(),
+                    scratch.as_mut_ptr() as *mut libc::c_void,
+                    scratch.len(),
+                )
+            };
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    return Ok(None);
+                }
+                return Err(err);
+            }
+            if let Some(ip_pkt) = parse_tun_frame(&scratch[..n as usize]) {
+                return Ok(Some(ip_pkt));
+            }
+        }
     }
 }
 
@@ -197,12 +226,12 @@ impl PacketDevice for AsyncTun {
         AsyncTun::read_packet(self, scratch).await
     }
 
-    async fn write_packet_with_scratch(
-        &self,
-        ip_packet: &[u8],
-        scratch: &mut Vec<u8>,
-    ) -> io::Result<usize> {
-        AsyncTun::write_packet_with_scratch(self, ip_packet, scratch).await
+    async fn write_packet(&self, ip_packet: &[u8]) -> io::Result<usize> {
+        AsyncTun::write_packet(self, ip_packet).await
+    }
+
+    fn try_read_packet(&self, scratch: &mut [u8]) -> io::Result<Option<Vec<u8>>> {
+        AsyncTun::try_read_packet(self, scratch)
     }
 }
 
@@ -213,14 +242,15 @@ mod tests {
     #[test]
     fn test_utun_header_framing_v4_and_v6() {
         let v4_pkt = [0x45, 0x00, 0x00, 0x14];
-        let mut framed = Vec::new();
-        prepend_utun_header(&v4_pkt, &mut framed).unwrap();
-        assert_eq!(&framed[..4], &UTUN_HEADER_IPV4);
+        assert_eq!(utun_header(&v4_pkt).unwrap(), UTUN_HEADER_IPV4);
+        let mut framed = UTUN_HEADER_IPV4.to_vec();
+        framed.extend_from_slice(&v4_pkt);
         assert_eq!(strip_utun_header(&framed), Some(&v4_pkt[..]));
 
         let v6_pkt = [0x60, 0x00, 0x00, 0x00];
-        prepend_utun_header(&v6_pkt, &mut framed).unwrap();
-        assert_eq!(&framed[..4], &UTUN_HEADER_IPV6);
-        assert_eq!(strip_utun_header(&framed), Some(&v6_pkt[..]));
+        assert_eq!(utun_header(&v6_pkt).unwrap(), UTUN_HEADER_IPV6);
+        let mut framed6 = UTUN_HEADER_IPV6.to_vec();
+        framed6.extend_from_slice(&v6_pkt);
+        assert_eq!(strip_utun_header(&framed6), Some(&v6_pkt[..]));
     }
 }
