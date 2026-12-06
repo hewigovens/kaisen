@@ -18,6 +18,7 @@ final class TunnelManager {
     @ObservationIgnored private var statsTimer: Timer?
     @ObservationIgnored private var cloudSync: CloudSyncManager?
     @ObservationIgnored private var isApplyingCloudUpdate = false
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
 
     init() {
         statusObserver = NotificationCenter.default.addObserver(
@@ -123,6 +124,36 @@ final class TunnelManager {
             await disconnect()
         } else {
             await connect()
+        }
+    }
+
+    /// Switch active HTTP proxy profile and reconnect cleanly if the tunnel is active.
+    /// Coalesces rapid switches via `reconnectTask` and waits for `.disconnected` before restarting.
+    func selectProxyProfile(_ id: UUID?) async {
+        guard settings.selectedProxyProfileID != id else { return }
+        let wasActive = isConnectedOrConnecting || reconnectTask != nil
+        settings.selectedProxyProfileID = id
+        saveSettings()
+        guard wasActive else { return }
+
+        reconnectTask?.cancel()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            if self.status != .disconnected {
+                await self.disconnect()
+                // Wait up to 3s for NEPacketTunnelProvider teardown before reconnecting.
+                for _ in 0..<60 {
+                    if Task.isCancelled || self.status == .disconnected { break }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await self.connect()
+        }
+        reconnectTask = task
+        await task.value
+        if reconnectTask == task {
+            reconnectTask = nil
         }
     }
 

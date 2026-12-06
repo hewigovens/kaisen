@@ -155,12 +155,47 @@ struct TunnelDashboardView: View {
                 title: "Tailscale",
                 value: manager.settings.nativeTailscale.summaryText
             )
-            SettingsRowLabel(
-                icon: "globe",
-                color: .blue,
-                title: "HTTP Proxy",
-                value: manager.settings.proxySummaryText
-            )
+            if manager.settings.proxyProfiles.isEmpty {
+                SettingsRowLabel(
+                    icon: "globe",
+                    color: .blue,
+                    title: "HTTP Proxy",
+                    value: manager.settings.proxySummaryText
+                )
+            } else {
+                Menu {
+                    Button {
+                        Task { await manager.selectProxyProfile(nil) }
+                    } label: {
+                        if manager.settings.selectedProxyProfileID == nil {
+                            Label("Off (Direct)", systemImage: "checkmark")
+                        } else {
+                            Text("Off (Direct)")
+                        }
+                    }
+                    Divider()
+                    ForEach(manager.settings.proxyProfiles) { profile in
+                        Button {
+                            Task { await manager.selectProxyProfile(profile.id) }
+                        } label: {
+                            let title = "\(profile.displayName) (\(profile.protocolKind.shortLabel))"
+                            if manager.settings.selectedProxyProfileID == profile.id {
+                                Label(title, systemImage: "checkmark")
+                            } else {
+                                Text(title)
+                            }
+                        }
+                    }
+                } label: {
+                    SettingsRowLabel(
+                        icon: "globe",
+                        color: .blue,
+                        title: "HTTP Proxy",
+                        value: manager.settings.proxySummaryText
+                    )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 

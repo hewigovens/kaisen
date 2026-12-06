@@ -17,7 +17,14 @@ import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.StoredRuleAction
 import dev.hewig.kaisen.data.shortLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.kaisen_ffi.ProxyProtocol
+import uniffi.kaisen_ffi.ProxyValidationResult
+import uniffi.kaisen_ffi.validateProxy
 
 private const val TAILSCALE_KEYS_URL = "https://login.tailscale.com/admin/settings/keys"
 
@@ -29,8 +36,12 @@ fun SettingsTab(
     update: (Settings) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val latestSettings by rememberUpdatedState(settings)
     var editing by remember { mutableStateOf<StoredProxy?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var probingAll by remember { mutableStateOf(false) }
+    var probeResults by remember { mutableStateOf<Map<String, ProxyValidationResult>>(emptyMap()) }
 
     if (connected) Text("Settings take effect on the next connection.")
 
@@ -74,10 +85,59 @@ fun SettingsTab(
                         address,
                     )
                 }
+                probeResults[profile.id]?.let { res ->
+                    Text(
+                        if (res.ok) "${res.latencyMs} ms" else "Failed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            !res.ok -> MaterialTheme.colorScheme.error
+                            res.latencyMs < 200u -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.tertiary
+                        },
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                }
                 TextButton(onClick = { editing = profile }) { Text("Edit") }
             }
         }
-        TextButton(onClick = { editing = StoredProxy() }) { Text("Add profile") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { editing = StoredProxy() }) { Text("Add profile") }
+            if (settings.profiles.isNotEmpty()) {
+                TextButton(
+                    enabled = !probingAll,
+                    onClick = {
+                        val valid = settings.profiles.filter { it.host.isNotBlank() }
+                        if (valid.isEmpty()) return@TextButton
+                        probingAll = true
+                        probeResults = emptyMap()
+                        scope.launch {
+                            try {
+                                val nameById = valid.associate { it.id to it.displayName }
+                                val ffiAll = valid.map { it.profile(nameById) }
+                                val results = withContext(Dispatchers.IO) {
+                                    valid.map { p ->
+                                        async { p.id to validateProxy(p.profile(nameById), ffiAll) }
+                                    }.awaitAll().toMap()
+                                }
+                                probeResults = results
+                                val current = latestSettings
+                                val updatedProfiles = current.profiles.map { p ->
+                                    val res = results[p.id]
+                                    if (res != null && res.ok && res.resolvedProtocol != p.protocol) {
+                                        p.copy(protocol = res.resolvedProtocol)
+                                    } else p
+                                }
+                                if (updatedProfiles != current.profiles) {
+                                    update(current.copy(profiles = updatedProfiles))
+                                }
+                            } finally {
+                                probingAll = false
+                            }
+                        }
+                    },
+                ) { Text(if (probingAll) "Testing…" else "Test all") }
+            }
+        }
     }
 
     Section("Development") {

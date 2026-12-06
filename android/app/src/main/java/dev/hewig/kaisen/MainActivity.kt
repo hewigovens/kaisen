@@ -99,6 +99,17 @@ class MainActivity : ComponentActivity() {
                                             settings = settings,
                                             message = permissionMessage,
                                             onOpenTraffic = { trafficDetailsTab = it },
+                                            onSelectProxy = { proxyId ->
+                                                if (settings.selected != proxyId) {
+                                                    val updated = settings.copy(selected = proxyId)
+                                                    updated.save(this@MainActivity)
+                                                    settings = updated
+                                                    KaisenWidgetProvider.updateAll(this@MainActivity)
+                                                    if (state.active != null) {
+                                                        startService(serviceIntent.setAction(KaisenVpnService.RELOAD))
+                                                    }
+                                                }
+                                            },
                                         ) { enabled ->
                                             permissionMessage = null
                                             if (enabled) {

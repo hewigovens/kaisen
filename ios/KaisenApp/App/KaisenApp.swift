@@ -29,9 +29,31 @@ struct KaisenApp: App {
 
         MenuBarExtra {
             Text("Kaisen 回線 — \(tunnelManager.statusLabel)")
-            if let id = tunnelManager.settings.selectedProxyProfileID,
-               let proxy = tunnelManager.settings.proxyProfiles.first(where: { $0.id == id }) {
-                Text("Proxy: \(proxy.displayName)")
+            if !tunnelManager.settings.proxyProfiles.isEmpty {
+                Menu("HTTP Proxy: \(tunnelManager.settings.proxySummaryText)") {
+                    Button {
+                        Task { await tunnelManager.selectProxyProfile(nil) }
+                    } label: {
+                        if tunnelManager.settings.selectedProxyProfileID == nil {
+                            Label("Off (Direct)", systemImage: "checkmark")
+                        } else {
+                            Text("Off (Direct)")
+                        }
+                    }
+                    Divider()
+                    ForEach(tunnelManager.settings.proxyProfiles) { proxy in
+                        Button {
+                            Task { await tunnelManager.selectProxyProfile(proxy.id) }
+                        } label: {
+                            let label = "\(proxy.displayName) (\(proxy.protocolKind.shortLabel))"
+                            if tunnelManager.settings.selectedProxyProfileID == proxy.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
             }
             Divider()
             Button(tunnelManager.isConnectedOrConnecting ? "Disconnect" : "Connect") {

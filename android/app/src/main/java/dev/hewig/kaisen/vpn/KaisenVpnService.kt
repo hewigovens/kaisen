@@ -40,6 +40,7 @@ class KaisenVpnService : VpnService() {
         @Volatile private var activeEngine: KaisenEngine? = null
         fun trafficDetails(): TrafficDetails? = runCatching { activeEngine?.trafficDetails() }.getOrNull()
         const val STOP = "dev.hewig.kaisen.STOP"
+        const val RELOAD = "dev.hewig.kaisen.RELOAD"
         private const val CHANNEL = "tunnel"
     }
 
@@ -72,7 +73,13 @@ class KaisenVpnService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (engine != null) {
+        if (intent?.action == RELOAD) {
+            if (engine == null) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            shutdown(keepForeground = true)
+        } else if (engine != null) {
             if (status.value.alwaysOn != alwaysOn) {
                 status.value = status.value.copy(alwaysOn = alwaysOn)
                 KaisenWidgetProvider.updateAll(this)
@@ -130,7 +137,7 @@ class KaisenVpnService : VpnService() {
         handler.post { shutdown(); stopSelf() }
     }
 
-    private fun shutdown(error: String? = null) {
+    private fun shutdown(error: String? = null, keepForeground: Boolean = false) {
         handler.removeCallbacks(poll)
         if (monitoring) {
             connectivity.unregisterNetworkCallback(network)
@@ -139,9 +146,11 @@ class KaisenVpnService : VpnService() {
         activeEngine = null
         engine?.let { it.stop(); it.close() }
         engine = null
-        status.value = TunnelState(error = error)
-        KaisenWidgetProvider.updateAll(this)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (!keepForeground) {
+            status.value = TunnelState(error = error)
+            KaisenWidgetProvider.updateAll(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
     }
 
     override fun onDestroy() {

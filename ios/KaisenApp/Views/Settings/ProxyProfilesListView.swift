@@ -4,6 +4,8 @@ struct ProxyProfilesListView: View {
     @Binding var profiles: [StoredProxyProfile]
     @Binding var selectedProfileID: UUID?
     @State private var addingProfile: StoredProxyProfile?
+    @State private var probing = false
+    @State private var probeResults: [UUID: ProxyValidationResult] = [:]
 
     var body: some View {
         Form {
@@ -41,6 +43,9 @@ struct ProxyProfilesListView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
+                                if let res = probeResults[profile.id] {
+                                    latencyBadge(res)
+                                }
                                 if selectedProfileID == profile.id {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(.tint)
@@ -90,12 +95,84 @@ struct ProxyProfilesListView: View {
         .formStyle(.grouped)
         .navigationTitle("HTTP Proxy")
         .kaisenInlineTitle()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    testAllProfiles()
+                } label: {
+                    if probing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Test All", systemImage: "bolt.horizontal")
+                    }
+                }
+                .disabled(probing || profiles.isEmpty)
+                .help("Test latency for all proxy profiles")
+            }
+        }
         .sheet(item: $addingProfile) { draft in
             NewProxyProfileSheet(draft: draft, allProfiles: profiles) { created in
                 profiles.append(created)
                 if selectedProfileID == nil {
                     selectedProfileID = created.id
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func latencyBadge(_ res: ProxyValidationResult) -> some View {
+        let color: Color = if !res.ok {
+            .red
+        } else if res.latencyMs < 200 {
+            .green
+        } else {
+            .orange
+        }
+        Text(res.ok ? "\(res.latencyMs) ms" : "Failed")
+            .font(.caption.monospacedDigit().weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func testAllProfiles() {
+        let snapshot = profiles.filter { !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !snapshot.isEmpty else { return }
+        probing = true
+        probeResults = [:]
+
+        Task {
+            let nameByID = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, $0.displayName) })
+            let ffiAll = snapshot.map { $0.toFfiProfile(nameByID: nameByID) }
+            await withTaskGroup(of: (UUID, ProxyValidationResult).self) { group in
+                for item in snapshot {
+                    let target = item.toFfiProfile(nameByID: nameByID)
+                    group.addTask {
+                        // Run blocking FFI validation on GCD so Swift's cooperative pool stays responsive.
+                        let res = await withCheckedContinuation { continuation in
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                continuation.resume(returning: validateProxy(profile: target, allProfiles: ffiAll))
+                            }
+                        }
+                        return (item.id, res)
+                    }
+                }
+                for await (id, res) in group {
+                    await MainActor.run {
+                        probeResults[id] = res
+                        if res.ok, let idx = profiles.firstIndex(where: { $0.id == id }),
+                           profiles[idx].protocolKind != res.resolvedProtocol
+                        {
+                            profiles[idx].protocolKind = res.resolvedProtocol
+                        }
+                    }
+                }
+            }
+            await MainActor.run {
+                probing = false
             }
         }
     }

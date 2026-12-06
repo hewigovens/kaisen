@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.R
 import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.data.shortLabel
 import dev.hewig.kaisen.vpn.TunnelState
 
 @Composable
@@ -30,12 +31,14 @@ fun TunnelTab(
     settings: Settings,
     message: String?,
     onOpenTraffic: (Int) -> Unit,
+    onSelectProxy: (String?) -> Unit,
     toggle: (Boolean) -> Unit,
 ) {
     val connected = state.active != null
     val routes = state.active ?: settings
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    var pickingProxy by remember { mutableStateOf(false) }
 
     Section("Connection") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +142,31 @@ fun TunnelTab(
             badgeColor = Color(0xFF2563EB),
             label = "HTTP Proxy",
             value = routes.proxy?.displayName ?: "Off",
+            onClick = if (settings.profiles.isNotEmpty()) ({ pickingProxy = true }) else null,
         )
+    }
+
+    if (pickingProxy) {
+        var chosen by remember(settings.selected) { mutableStateOf(settings.selected) }
+        Editor(
+            "Switch HTTP Proxy",
+            { pickingProxy = false },
+            true,
+            {
+                pickingProxy = false
+                onSelectProxy(chosen)
+            },
+        ) {
+            ProxyChoice("Off (Direct)", chosen == null, { chosen = null })
+            settings.profiles.forEach { profile ->
+                ProxyChoice(
+                    profile.displayName,
+                    chosen == profile.id,
+                    { chosen = profile.id },
+                    "${profile.protocol.shortLabel} · ${profile.host}:${profile.port}",
+                )
+            }
+        }
     }
 }
 
