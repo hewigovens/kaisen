@@ -1,6 +1,6 @@
 use crate::config::H2ProxyConfig;
+use crate::h2::H2ProxyOutbound;
 use crate::h3::H3ProxyOutbound;
-use crate::outbound::H2ProxyOutbound;
 use async_trait::async_trait;
 use kaisen_vpn_core::outbound::{AsyncReadWrite, Outbound, SocketProtector, TargetAddr};
 use parking_lot::Mutex;
@@ -20,6 +20,23 @@ struct AutoH3State {
     generation: u64,
     cooldown_until: Option<Instant>,
     warm_rx: Option<watch::Receiver<Option<bool>>>,
+}
+
+impl AutoH3State {
+    /// Whether H3 is cooling down; forgets a cooldown that has expired.
+    fn in_cooldown(&mut self) -> bool {
+        match self.cooldown_until {
+            Some(until) if Instant::now() < until => true,
+            _ => {
+                self.cooldown_until = None;
+                false
+            }
+        }
+    }
+
+    fn start_cooldown(&mut self) {
+        self.cooldown_until = Some(Instant::now() + H3_COOLDOWN_DURATION);
+    }
 }
 
 /// Adaptive HTTP proxy outbound: prefers HTTP/3 (QUIC) and transparently falls back to HTTP/2
@@ -56,25 +73,14 @@ impl AutoProxyOutbound {
 
     #[cfg(test)]
     fn is_h3_in_cooldown(&self) -> bool {
-        let mut guard = self.state.lock();
-        match guard.cooldown_until {
-            Some(until) if Instant::now() < until => true,
-            Some(_) => {
-                guard.cooldown_until = None;
-                false
-            }
-            None => false,
-        }
+        self.state.lock().in_cooldown()
     }
 
     /// Returns `None` if H3 is cooling down, or a receiver for the in-flight background H3 warm task.
     fn start_or_join_h3_warm(&self) -> Option<watch::Receiver<Option<bool>>> {
         let mut guard = self.state.lock();
-        if let Some(until) = guard.cooldown_until {
-            if Instant::now() < until {
-                return None;
-            }
-            guard.cooldown_until = None;
+        if guard.in_cooldown() {
+            return None;
         }
         if let Some(ref rx) = guard.warm_rx {
             return Some(rx.clone());
@@ -106,7 +112,7 @@ impl AutoProxyOutbound {
                 if guard.generation == gen {
                     guard.warm_rx = None;
                     if !ok {
-                        guard.cooldown_until = Some(Instant::now() + H3_COOLDOWN_DURATION);
+                        guard.start_cooldown();
                     }
                 }
             }
@@ -155,28 +161,27 @@ impl Outbound for AutoProxyOutbound {
     }
 
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
-        if self.ensure_preferred_session().await {
-            match self.h3.dial_tcp(target.clone()).await {
-                Ok(stream) => return Ok(stream),
-                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
-                Err(err) => {
-                    let timed_out = err.kind() == io::ErrorKind::TimedOut;
-                    warn!(
-                        proxy = %self.name,
-                        error = %err,
-                        "Auto proxy: H3 dial failed; falling back to HTTP/2"
-                    );
-                    let stream = self.h2.dial_tcp(target).await?;
-                    if timed_out {
-                        self.h3.on_network_changed();
-                        let mut guard = self.state.lock();
-                        guard.cooldown_until = Some(Instant::now() + H3_COOLDOWN_DURATION);
-                    }
-                    return Ok(stream);
-                }
-            }
+        if !self.ensure_preferred_session().await {
+            return self.h2.dial_tcp(target).await;
         }
-        self.h2.dial_tcp(target).await
+        let h3_err = match self.h3.dial_tcp(target.clone()).await {
+            Ok(stream) => return Ok(stream),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
+            Err(err) => err,
+        };
+        warn!(
+            proxy = %self.name,
+            error = %h3_err,
+            "Auto proxy: H3 dial failed; falling back to HTTP/2"
+        );
+        let stream = self.h2.dial_tcp(target).await?;
+        // H3 timed out where H2 just succeeded, so QUIC is black-holed rather than the target
+        // being unreachable: drop the H3 session and stop preferring it for a while.
+        if h3_err.kind() == io::ErrorKind::TimedOut {
+            self.h3.on_network_changed();
+            self.state.lock().start_cooldown();
+        }
+        Ok(stream)
     }
 
     async fn prewarm(&self) {
@@ -205,71 +210,104 @@ impl Outbound for AutoProxyOutbound {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::self_signed_tls_config;
-    use http::{Method, Response, StatusCode};
+    use crate::test_support::{
+        local_proxy_config, quic_server_config, response, self_signed_tls, serve_h2,
+    };
+    use http::{Method, StatusCode};
+    use rustls::RootCertStore;
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
-    use tokio_rustls::TlsAcceptor;
 
-    async fn spawn_h2_only_echo_proxy() -> (std::net::SocketAddr, Arc<rustls::RootCertStore>) {
-        let (server_tls, roots) = self_signed_tls_config(b"h2");
-        let acceptor = TlsAcceptor::from(Arc::new(server_tls));
+    /// HEADERS (type 1, len 3) carrying `:status: 200`, then DATA (type 0, len 6) `via-h3`.
+    const VIA_H3_REPLY: [u8; 13] = [
+        0x01, 0x03, 0x00, 0x00, 0xd9, 0x00, 0x06, b'v', b'i', b'a', b'-', b'h', b'3',
+    ];
 
-        // TCP-only listener (no UDP/QUIC bound on this port -> H3 fails and Auto falls back to H2).
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+    /// A proxy that answers `CONNECT` with a body naming the transport that carried it:
+    /// `via-h2` over TCP, `via-h3` over QUIC on the same port. The QUIC side delays its
+    /// handshake by `h3_handshake_delay` and stops answering streams while `h3_blackhole` is set.
+    async fn spawn_tagging_proxy(
+        h3_handshake_delay: Duration,
+        h3_blackhole: Arc<AtomicBool>,
+    ) -> (SocketAddr, Arc<RootCertStore>) {
+        let (tls, roots) = self_signed_tls();
+        let h2 = serve_h2(tls.clone(), |request, mut respond| async move {
+            if request.method() != Method::CONNECT {
+                return;
+            }
+            if let Ok(mut send) = respond.send_response(response(StatusCode::OK), false) {
+                let _ = send.send_data(bytes::Bytes::from_static(b"via-h2"), true);
+            }
+        })
+        .await;
 
+        let endpoint = quinn::Endpoint::server(quic_server_config(tls), h2.addr).unwrap();
         tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let acceptor = acceptor.clone();
+            while let Some(incoming) = endpoint.accept().await {
+                let blackhole = Arc::clone(&h3_blackhole);
                 tokio::spawn(async move {
-                    let Ok(tls) = acceptor.accept(tcp).await else {
-                        return;
-                    };
-                    let Ok(mut conn) = h2::server::handshake(tls).await else {
-                        return;
-                    };
-                    while let Some(Ok((req, mut respond))) = conn.accept().await {
-                        if req.method() != Method::CONNECT {
-                            continue;
-                        }
-                        let resp = Response::builder().status(StatusCode::OK).body(()).unwrap();
-                        let Ok(mut send) = respond.send_response(resp, false) else {
-                            return;
-                        };
-                        let mut body = req.into_body();
+                    tokio::time::sleep(h3_handshake_delay).await;
+                    let Ok(conn) = incoming.await else { return };
+                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        let blackhole = Arc::clone(&blackhole);
                         tokio::spawn(async move {
-                            while let Some(Ok(chunk)) = body.data().await {
-                                let _ = body.flow_control().release_capacity(chunk.len());
-                                if send.send_data(chunk, false).is_err() {
-                                    break;
-                                }
+                            let mut discard = [0u8; 256];
+                            let _ = recv.read(&mut discard).await;
+                            if blackhole.load(Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                                return;
                             }
-                            let _ = send.send_data(bytes::Bytes::new(), true);
+                            let _ = send.write_all(&VIA_H3_REPLY).await;
+                            let _ = send.finish();
                         });
                     }
                 });
             }
         });
 
-        (addr, roots)
+        (h2.addr, roots)
+    }
+
+    fn example_com() -> TargetAddr {
+        TargetAddr::Domain("example.com".to_string(), 443)
+    }
+
+    /// Dials through `outbound` and returns the transport tag the proxy answered with.
+    async fn dial_tag(outbound: &AutoProxyOutbound) -> [u8; 6] {
+        let mut stream = outbound.dial_tcp(example_com()).await.unwrap();
+        let mut tag = [0u8; 6];
+        stream.read_exact(&mut tag).await.unwrap();
+        tag
     }
 
     #[tokio::test]
     async fn test_auto_proxy_falls_back_to_h2_and_resets_cooldown_on_network_change() {
-        let (addr, roots) = spawn_h2_only_echo_proxy().await;
-        let mut cfg = H2ProxyConfig::new("auto-test", "127.0.0.1", addr.port());
-        cfg.sni = Some("localhost".to_string());
-        cfg.custom_roots = Some(roots);
+        // Nothing listens on the UDP port, so H3 fails and Auto has to fall back to H2.
+        let (tls, roots) = self_signed_tls();
+        let server = serve_h2(tls, |request, mut respond| async move {
+            let Ok(mut send) = respond.send_response(response(StatusCode::OK), false) else {
+                return;
+            };
+            let mut body = request.into_body();
+            while let Some(Ok(chunk)) = body.data().await {
+                let _ = body.flow_control().release_capacity(chunk.len());
+                if send.send_data(chunk, false).is_err() {
+                    break;
+                }
+            }
+            let _ = send.send_data(bytes::Bytes::new(), true);
+        })
+        .await;
 
-        let outbound = AutoProxyOutbound::new(cfg, None).unwrap();
+        let config = local_proxy_config("auto-test", server.addr, roots);
+        let outbound = AutoProxyOutbound::new(config, None).unwrap();
         assert!(!outbound.is_h3_in_cooldown());
 
         let mut stream = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
+            .dial_tcp(example_com())
             .await
             .expect("AutoProxyOutbound should fall back to H2 when UDP/QUIC is closed");
-
         stream.write_all(b"auto-h2-ok").await.unwrap();
         let mut buf = [0u8; 10];
         stream.read_exact(&mut buf).await.unwrap();
@@ -289,88 +327,17 @@ mod tests {
 
     #[tokio::test]
     async fn test_auto_h2_pooled_race_does_not_cooldown_slow_h3() {
-        let (h2_tls, roots) = self_signed_tls_config(b"h2");
-        let mut h3_tls = h2_tls.clone();
-        h3_tls.alpn_protocols = vec![b"h3".to_vec()];
-
-        let h2_acceptor = TlsAcceptor::from(Arc::new(h2_tls));
-        let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = tcp_listener.local_addr().unwrap();
-
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = tcp_listener.accept().await {
-                let acceptor = h2_acceptor.clone();
-                tokio::spawn(async move {
-                    let Ok(tls) = acceptor.accept(tcp).await else {
-                        return;
-                    };
-                    let Ok(mut conn) = h2::server::handshake(tls).await else {
-                        return;
-                    };
-                    while let Some(Ok((req, mut respond))) = conn.accept().await {
-                        if req.method() != Method::CONNECT {
-                            continue;
-                        }
-                        let resp = Response::builder().status(StatusCode::OK).body(()).unwrap();
-                        if let Ok(mut send) = respond.send_response(resp, false) {
-                            let _ = send.send_data(bytes::Bytes::from_static(b"via-h2"), true);
-                        }
-                    }
-                });
-            }
-        });
-
-        let quic_cfg = quinn::ServerConfig::with_crypto(Arc::new(
-            quinn::crypto::rustls::QuicServerConfig::try_from(h3_tls).unwrap(),
-        ));
-        let quic_ep = quinn::Endpoint::server(quic_cfg, addr).unwrap();
-        tokio::spawn(async move {
-            while let Some(incoming) = quic_ep.accept().await {
-                tokio::spawn(async move {
-                    // Simulate a distant proxy (>150 ms QUIC handshake) without a production test seam.
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    let Ok(conn) = incoming.await else { return };
-                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-                        tokio::spawn(async move {
-                            let mut discard = [0u8; 256];
-                            let _ = recv.read(&mut discard).await;
-                            // HEADERS (type 1, len 3): 200 OK + DATA (type 0, len 6): "via-h3"
-                            let reply = [
-                                0x01, 0x03, 0x00, 0x00, 0xd9, 0x00, 0x06, b'v', b'i', b'a', b'-',
-                                b'h', b'3',
-                            ];
-                            let _ = send.write_all(&reply).await;
-                            let _ = send.finish();
-                        });
-                    }
-                });
-            }
-        });
-
-        let mut cfg = H2ProxyConfig::new("auto-slow-h3", "127.0.0.1", addr.port());
-        cfg.sni = Some("localhost".to_string());
-        cfg.custom_roots = Some(roots);
-
-        let outbound = AutoProxyOutbound::new(cfg, None).unwrap();
+        // A QUIC handshake slower than the 150 ms head start, as with a distant proxy.
+        let (addr, roots) = spawn_tagging_proxy(Duration::from_millis(300), Arc::default()).await;
+        let config = local_proxy_config("auto-slow-h3", addr, roots);
+        let outbound = AutoProxyOutbound::new(config, None).unwrap();
         outbound.h2.ensure_session().await.unwrap();
 
-        let mut s1 = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
-            .await
-            .unwrap();
-        let mut b1 = [0u8; 6];
-        s1.read_exact(&mut b1).await.unwrap();
-        assert_eq!(&b1, b"via-h2");
+        assert_eq!(&dial_tag(&outbound).await, b"via-h2");
         assert!(!outbound.is_h3_in_cooldown());
 
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let mut s2 = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
-            .await
-            .unwrap();
-        let mut b2 = [0u8; 6];
-        s2.read_exact(&mut b2).await.unwrap();
-        assert_eq!(&b2, b"via-h3");
+        assert_eq!(&dial_tag(&outbound).await, b"via-h3");
         assert!(!outbound.is_h3_in_cooldown());
 
         outbound.shutdown().await;
@@ -378,109 +345,24 @@ mod tests {
 
     #[tokio::test]
     async fn test_auto_mid_session_h3_timeout_falls_back_to_h2_and_cools_down() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let (h2_tls, roots) = self_signed_tls_config(b"h2");
-        let mut h3_tls = h2_tls.clone();
-        h3_tls.alpn_protocols = vec![b"h3".to_vec()];
-
-        let h2_acceptor = TlsAcceptor::from(Arc::new(h2_tls));
-        let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = tcp_listener.local_addr().unwrap();
-
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = tcp_listener.accept().await {
-                let acceptor = h2_acceptor.clone();
-                tokio::spawn(async move {
-                    let Ok(tls) = acceptor.accept(tcp).await else {
-                        return;
-                    };
-                    let Ok(mut conn) = h2::server::handshake(tls).await else {
-                        return;
-                    };
-                    while let Some(Ok((req, mut respond))) = conn.accept().await {
-                        if req.method() != Method::CONNECT {
-                            continue;
-                        }
-                        let resp = Response::builder().status(StatusCode::OK).body(()).unwrap();
-                        if let Ok(mut send) = respond.send_response(resp, false) {
-                            let _ = send.send_data(bytes::Bytes::from_static(b"via-h2"), true);
-                        }
-                    }
-                });
-            }
-        });
-
         let blackhole = Arc::new(AtomicBool::new(false));
-        let blackhole_srv = Arc::clone(&blackhole);
-        let quic_cfg = quinn::ServerConfig::with_crypto(Arc::new(
-            quinn::crypto::rustls::QuicServerConfig::try_from(h3_tls).unwrap(),
-        ));
-        let quic_ep = quinn::Endpoint::server(quic_cfg, addr).unwrap();
-        tokio::spawn(async move {
-            while let Some(incoming) = quic_ep.accept().await {
-                let blackhole_conn = Arc::clone(&blackhole_srv);
-                tokio::spawn(async move {
-                    let Ok(conn) = incoming.await else { return };
-                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-                        let blackhole_stream = Arc::clone(&blackhole_conn);
-                        tokio::spawn(async move {
-                            let mut discard = [0u8; 256];
-                            let _ = recv.read(&mut discard).await;
-                            if blackhole_stream.load(Ordering::SeqCst) {
-                                tokio::time::sleep(Duration::from_secs(5)).await;
-                                return;
-                            }
-                            let reply = [
-                                0x01, 0x03, 0x00, 0x00, 0xd9, 0x00, 0x06, b'v', b'i', b'a', b'-',
-                                b'h', b'3',
-                            ];
-                            let _ = send.write_all(&reply).await;
-                            let _ = send.finish();
-                        });
-                    }
-                });
-            }
-        });
+        let (addr, roots) = spawn_tagging_proxy(Duration::ZERO, Arc::clone(&blackhole)).await;
+        let config = local_proxy_config("auto-h3-blackhole", addr, roots);
 
-        let mut cfg = H2ProxyConfig::new("auto-h3-blackhole", "127.0.0.1", addr.port());
-        cfg.sni = Some("localhost".to_string());
-        cfg.custom_roots = Some(roots);
-
-        let mut outbound = AutoProxyOutbound::new(cfg, None).unwrap();
-        let h3_inner = Arc::try_unwrap(outbound.h3)
-            .ok()
+        let mut outbound = AutoProxyOutbound::new(config, None).unwrap();
+        let h3 = Arc::into_inner(outbound.h3)
             .unwrap()
             .with_connect_timeout(Duration::from_millis(200));
-        outbound.h3 = Arc::new(h3_inner);
+        outbound.h3 = Arc::new(h3);
 
-        let mut s1 = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
-            .await
-            .unwrap();
-        let mut b1 = [0u8; 6];
-        s1.read_exact(&mut b1).await.unwrap();
-        assert_eq!(&b1, b"via-h3");
+        assert_eq!(&dial_tag(&outbound).await, b"via-h3");
 
         blackhole.store(true, Ordering::SeqCst);
-
-        let mut s2 = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
-            .await
-            .unwrap();
-        let mut b2 = [0u8; 6];
-        s2.read_exact(&mut b2).await.unwrap();
-        assert_eq!(&b2, b"via-h2");
+        assert_eq!(&dial_tag(&outbound).await, b"via-h2");
         assert!(outbound.is_h3_in_cooldown());
 
         let start = Instant::now();
-        let mut s3 = outbound
-            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
-            .await
-            .unwrap();
-        let mut b3 = [0u8; 6];
-        s3.read_exact(&mut b3).await.unwrap();
-        assert_eq!(&b3, b"via-h2");
+        assert_eq!(&dial_tag(&outbound).await, b"via-h2");
         assert!(
             start.elapsed() < Duration::from_millis(100),
             "subsequent dial during cooldown must not wait on H3 (took {:?})",

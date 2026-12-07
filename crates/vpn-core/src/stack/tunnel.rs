@@ -19,6 +19,15 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{debug, warn};
 
+/// How long the loop sleeps when smoltcp has no timer pending.
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Packets taken from the TUN per wake-up before smoltcp gets to run, so a busy TUN cannot
+/// starve the stack.
+const RX_BATCH: usize = 64;
+/// Relay messages and UDP replies drained per wake-up, for the same reason.
+const BRIDGE_BATCH: usize = 256;
+const UDP_REPLY_BATCH: usize = 64;
+
 /// Run the userspace TUN + `smoltcp` TCP/DNS/UDP tunnel loop until `shutdown_rx` signals `true`.
 pub async fn run_tunnel_loop<T: PacketDevice>(
     tun: T,
@@ -33,21 +42,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
     };
 
     let mut device = VirtualTunDevice::new();
-    let mut iface_cfg = IfaceConfig::new(HardwareAddress::Ip);
-    iface_cfg.random_seed = 0x4b61_6973_656e_3031;
-
-    let mut iface = Interface::new(iface_cfg, &mut device, now_smol(start_instant));
-    iface.set_any_ip(true);
-    iface.update_ip_addrs(|addrs| {
-        let _ = addrs.push(IpCidr::new(IpAddress::v4(198, 18, 0, 1), 15));
-        let _ = addrs.push(IpCidr::new(IpAddress::v6(0xfd00, 0, 0, 0, 0, 0, 0, 1), 64));
-    });
-    let _ = iface
-        .routes_mut()
-        .add_default_ipv4_route(Ipv4Address::new(198, 18, 0, 1));
-    let _ = iface
-        .routes_mut()
-        .add_default_ipv6_route(Ipv6Address::new(0xfd00, 0, 0, 0, 0, 0, 0, 1));
+    let mut iface = new_interface(&mut device, now_smol(start_instant));
 
     let (bridge_tx, mut bridge_rx) = mpsc::channel::<BridgeToStack>(512);
     let tx_drain_notify = Arc::new(Notify::new());
@@ -62,7 +57,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
     );
 
     let mut read_scratch = vec![0u8; MTU + 64];
-    let sleep = tokio::time::sleep(Duration::from_millis(50));
+    let sleep = tokio::time::sleep(IDLE_POLL_INTERVAL);
     tokio::pin!(sleep);
 
     loop {
@@ -71,7 +66,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
         let poll_delay = iface
             .poll_delay(now_smol(start_instant), &tcp_relay.sockets)
             .map(|d| Duration::from_millis(d.total_millis().max(1)))
-            .unwrap_or(Duration::from_millis(50));
+            .unwrap_or(IDLE_POLL_INTERVAL);
         sleep
             .as_mut()
             .reset(tokio::time::Instant::now() + poll_delay);
@@ -86,26 +81,15 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
                     break;
                 }
             }
-            pkt_res = tun.read_packet(&mut read_scratch) => {
-                let mut next_pkt = Some(pkt_res);
-                for _ in 0..64 {
-                    let pkt = match next_pkt.take() {
-                        Some(Ok(p)) => p,
-                        Some(Err(err)) => {
-                            warn!(error = %err, "TUN read error, stopping tunnel loop");
-                            return Err(err);
-                        }
-                        None => match tun.try_read_packet(&mut read_scratch) {
-                            Ok(Some(p)) => p,
-                            Ok(None) => break,
-                            Err(err) => {
-                                warn!(error = %err, "TUN read error, stopping tunnel loop");
-                                return Err(err);
-                            }
-                        },
-                    };
-                    if dispatch_inbound(pkt, &mut device, &mut tcp_relay, &mut udp_relay, &dns, &stats) {
-                        had_rx_packet = true;
+            first = tun.read_packet(&mut read_scratch) => {
+                let mut ingest = |pkt| {
+                    dispatch_inbound(pkt, &mut device, &mut tcp_relay, &mut udp_relay, &dns, &stats)
+                };
+                had_rx_packet |= ingest(first.map_err(tun_read_failed)?);
+                for _ in 1..RX_BATCH {
+                    match tun.try_read_packet(&mut read_scratch).map_err(tun_read_failed)? {
+                        Some(pkt) => had_rx_packet |= ingest(pkt),
+                        None => break,
                     }
                 }
             }
@@ -124,8 +108,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
             }
         }
 
-        // Drain any additional ready events in this batch before polling smoltcp.
-        for _ in 0..256 {
+        for _ in 0..BRIDGE_BATCH {
             match bridge_rx.try_recv() {
                 Ok(msg) => {
                     tcp_relay.apply(msg);
@@ -134,7 +117,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
                 Err(_) => break,
             }
         }
-        for _ in 0..64 {
+        for _ in 0..UDP_REPLY_BATCH {
             match udp_reply_rx.try_recv() {
                 Ok(pkt) => device.push_tx(pkt),
                 Err(_) => break,
@@ -175,6 +158,34 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
     Ok(())
 }
 
+/// The stack's own interface: it answers for every destination (`any_ip`) so smoltcp terminates
+/// each TCP flow locally and the relay can re-dial it through an outbound.
+fn new_interface(device: &mut VirtualTunDevice, now: SmolInstant) -> Interface {
+    let mut config = IfaceConfig::new(HardwareAddress::Ip);
+    config.random_seed = 0x4b61_6973_656e_3031;
+
+    let mut iface = Interface::new(config, device, now);
+    iface.set_any_ip(true);
+    iface.update_ip_addrs(|addrs| {
+        let _ = addrs.push(IpCidr::new(IpAddress::v4(198, 18, 0, 1), 15));
+        let _ = addrs.push(IpCidr::new(IpAddress::v6(0xfd00, 0, 0, 0, 0, 0, 0, 1), 64));
+    });
+    let _ = iface
+        .routes_mut()
+        .add_default_ipv4_route(Ipv4Address::new(198, 18, 0, 1));
+    let _ = iface
+        .routes_mut()
+        .add_default_ipv6_route(Ipv6Address::new(0xfd00, 0, 0, 0, 0, 0, 0, 1));
+    iface
+}
+
+fn tun_read_failed(err: io::Error) -> io::Error {
+    warn!(error = %err, "TUN read error, stopping tunnel loop");
+    err
+}
+
+/// Handles one packet read from the TUN. Returns whether it was handed to smoltcp, which then
+/// needs a poll; DNS, LocalDev reflection and UDP are answered or relayed without it.
 fn dispatch_inbound(
     pkt: Vec<u8>,
     device: &mut VirtualTunDevice,

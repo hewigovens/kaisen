@@ -137,7 +137,6 @@ impl AsyncTun {
                     if let Some(ip_pkt) = parse_tun_frame(&scratch[..n]) {
                         return Ok(ip_pkt);
                     }
-                    // Ignore malformed/tiny frames and keep reading.
                     continue;
                 }
                 Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,

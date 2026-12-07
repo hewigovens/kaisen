@@ -1,11 +1,12 @@
+use crate::config::DEFAULT_USER_AGENT;
 use crate::pool::SessionPool;
+use crate::tls;
 use async_trait::async_trait;
 use bytes::Bytes;
 use h2::client::SendRequest;
 use http::{Method, Request, StatusCode, Uri};
 use kaisen_vpn_core::outbound::{connect_tcp_protected, SocketProtector};
 use kaisen_vpn_core::rules::DnsTransport;
-use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::ServerName;
 use std::io;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use tokio_rustls::TlsConnector;
 use tracing::{debug, warn};
 
 const DOH_TIMEOUT: Duration = Duration::from_secs(5);
-const DOH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const DOH_DEFAULT_PATH: &str = "/dns-query";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DohEndpoint {
@@ -29,74 +30,65 @@ impl DohEndpoint {
     pub fn parse(url: &str) -> io::Result<Self> {
         let trimmed = url.trim();
         let rest = trimmed.strip_prefix("https://").ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("DoH URL must start with https:// (got '{trimmed}')"),
-            )
+            invalid_url(format!(
+                "DoH URL must start with https:// (got '{trimmed}')"
+            ))
         })?;
         let (host_port, path) = match rest.find('/') {
-            Some(idx) => (&rest[..idx], &rest[idx..]),
-            None => (rest, "/dns-query"),
+            Some(idx) => rest.split_at(idx),
+            None => (rest, DOH_DEFAULT_PATH),
         };
         if host_port.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "DoH URL missing host",
-            ));
+            return Err(invalid_url("DoH URL missing host"));
         }
-        let (host, port) = if let Some(stripped) = host_port.strip_prefix('[') {
-            let end = stripped.find(']').ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "invalid IPv6 host in DoH URL")
-            })?;
-            let h = &stripped[..end];
-            let port_part = &stripped[end + 1..];
-            let p = if let Some(ps) = port_part.strip_prefix(':') {
-                ps.parse::<u16>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "invalid port in DoH URL")
-                })?
-            } else {
-                443
-            };
-            (h.to_string(), p)
-        } else if let Some((h, ps)) = host_port.rsplit_once(':') {
-            let p = ps.parse::<u16>().map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidInput, "invalid port in DoH URL")
-            })?;
-            (h.to_string(), p)
-        } else {
-            (host_port.to_string(), 443)
-        };
-
+        let (host, port) = split_host_port(host_port)?;
         if host.is_empty() || port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid host or port in DoH URL",
-            ));
+            return Err(invalid_url("invalid host or port in DoH URL"));
         }
 
-        let authority = if host.contains(':') {
-            if port == 443 {
-                format!("[{host}]")
-            } else {
-                format!("[{host}]:{port}")
-            }
-        } else if port == 443 {
-            host.clone()
+        let bracketed = if host.contains(':') {
+            format!("[{host}]")
         } else {
-            format!("{host}:{port}")
+            host.to_string()
         };
-        let path = if path.is_empty() {
-            "/dns-query".to_string()
+        let authority = if port == 443 {
+            bracketed
         } else {
-            path.to_string()
+            format!("{bracketed}:{port}")
         };
 
         Ok(Self {
-            host,
+            host: host.to_string(),
             port,
-            path,
+            path: path.to_string(),
             authority,
         })
+    }
+}
+
+fn invalid_url(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+/// Splits `host`, `host:port`, `[v6]` or `[v6]:port`; the port defaults to 443.
+fn split_host_port(host_port: &str) -> io::Result<(&str, u16)> {
+    let parse_port = |port: &str| {
+        port.parse::<u16>()
+            .map_err(|_| invalid_url("invalid port in DoH URL"))
+    };
+    if let Some(bracketed) = host_port.strip_prefix('[') {
+        let (host, after) = bracketed
+            .split_once(']')
+            .ok_or_else(|| invalid_url("invalid IPv6 host in DoH URL"))?;
+        let port = match after.strip_prefix(':') {
+            Some(port) => parse_port(port)?,
+            None => 443,
+        };
+        return Ok((host, port));
+    }
+    match host_port.rsplit_once(':') {
+        Some((host, port)) => Ok((host, parse_port(port)?)),
+        None => Ok((host_port, 443)),
     }
 }
 
@@ -111,16 +103,7 @@ pub struct DohClient {
 impl DohClient {
     pub fn new(url: &str, protector: Option<Arc<dyn SocketProtector>>) -> io::Result<Self> {
         let endpoint = DohEndpoint::parse(url)?;
-        let mut root_store = RootCertStore::empty();
-        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-        let mut tls_cfg =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(|e| io::Error::other(format!("rustls protocol version error: {e}")))?
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
-        tls_cfg.alpn_protocols = vec![b"h2".to_vec()];
+        let tls_cfg = tls::client_config(None, b"h2")?;
 
         Ok(Self {
             endpoint,
@@ -219,7 +202,7 @@ impl DohClient {
             .header(http::header::CONTENT_TYPE, "application/dns-message")
             .header(http::header::ACCEPT, "application/dns-message")
             .header(http::header::CONTENT_LENGTH, wire_query.len())
-            .header(http::header::USER_AGENT, DOH_USER_AGENT)
+            .header(http::header::USER_AGENT, DEFAULT_USER_AGENT)
             .body(())
             .map_err(|e| io::Error::other(format!("DoH request build failed: {e}")))?;
 

@@ -56,11 +56,8 @@ impl UdpRelay {
 
         if let Some(entry) = self.sessions.get_mut(&flow) {
             match entry.tx.try_send(payload) {
-                Ok(()) => {
-                    entry.last_active = now;
-                    return;
-                }
-                Err(mpsc::error::TrySendError::Full(_)) => {
+                // A full queue drops the datagram but still counts as activity.
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {
                     entry.last_active = now;
                     return;
                 }
@@ -71,18 +68,8 @@ impl UdpRelay {
             }
         }
 
-        if self.sessions.len() >= MAX_UDP_SESSIONS {
-            self.sessions.retain(|_, entry| !entry.tx.is_closed());
-            if self.sessions.len() >= MAX_UDP_SESSIONS {
-                if let Some((&oldest_key, _)) =
-                    self.sessions.iter().min_by_key(|(_, e)| e.last_active)
-                {
-                    self.sessions.remove(&oldest_key);
-                }
-            }
-        }
-
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(UDP_SESSION_QUEUE);
+        self.make_room();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(UDP_SESSION_QUEUE);
         let _ = tx.try_send(payload);
         self.sessions.insert(
             flow,
@@ -91,76 +78,98 @@ impl UdpRelay {
                 last_active: now,
             },
         );
+        tokio::spawn(run_session(
+            flow,
+            rx,
+            Arc::clone(&self.router),
+            Arc::clone(&self.dns),
+            self.reply_tx.clone(),
+        ));
+    }
 
-        let router = Arc::clone(&self.router);
-        let dns = Arc::clone(&self.dns);
-        let reply_tx = self.reply_tx.clone();
+    /// At the session cap, drops finished sessions, then the least recently active one.
+    fn make_room(&mut self) {
+        if self.sessions.len() < MAX_UDP_SESSIONS {
+            return;
+        }
+        self.sessions.retain(|_, entry| !entry.tx.is_closed());
+        if self.sessions.len() < MAX_UDP_SESSIONS {
+            return;
+        }
+        if let Some((&oldest_key, _)) = self.sessions.iter().min_by_key(|(_, e)| e.last_active) {
+            self.sessions.remove(&oldest_key);
+        }
+    }
+}
 
-        tokio::spawn(async move {
-            let Ok(resolved_domain) = dns.pool().resolve_dst_ip(flow.dst_ip) else {
-                trace!(dst = %flow.dst_ip, port = flow.dst_port, "dropping unmapped Fake-IP UDP flow");
-                return;
-            };
+/// Relays one UDP flow until its queue closes, the outbound fails, or it sits idle.
+async fn run_session(
+    flow: TcpFlowKey,
+    mut from_tun: mpsc::Receiver<Vec<u8>>,
+    router: Arc<Router>,
+    dns: Arc<DnsDispatcher>,
+    reply_tx: mpsc::Sender<Vec<u8>>,
+) {
+    let Ok(resolved_domain) = dns.pool().resolve_dst_ip(flow.dst_ip) else {
+        trace!(dst = %flow.dst_ip, port = flow.dst_port, "dropping unmapped Fake-IP UDP flow");
+        return;
+    };
+    let Some((_kind, outbound, target)) = router
+        .route_async(flow.dst_ip, resolved_domain, flow.dst_port)
+        .await
+    else {
+        return;
+    };
+    let sock = match outbound.dial_udp(target.clone()).await {
+        Ok(s) => s,
+        Err(err) => {
+            trace!(
+                outbound = outbound.name(),
+                %target,
+                error = %err,
+                "UDP dial skipped"
+            );
+            return;
+        }
+    };
 
-            let Some((_kind, outbound, target)) = router
-                .route_async(flow.dst_ip, resolved_domain, flow.dst_port)
-                .await
-            else {
-                return;
-            };
-
-            let sock = match outbound.dial_udp(target.clone()).await {
-                Ok(s) => s,
-                Err(err) => {
-                    trace!(
-                        outbound = outbound.name(),
-                        %target,
-                        error = %err,
-                        "UDP dial skipped"
-                    );
-                    return;
-                }
-            };
-
-            let mut recv_buf = vec![0u8; UDP_RECV_BUF_SIZE];
-            let max_payload = match flow.src_ip {
-                IpAddr::V4(_) => MAX_IPV4_UDP_PAYLOAD,
-                IpAddr::V6(_) => MAX_IPV6_UDP_PAYLOAD,
-            };
-            loop {
-                tokio::select! {
-                    maybe_pkt = rx.recv() => {
-                        let Some(data) = maybe_pkt else { break };
-                        if sock.send_to(&data, target.clone()).await.is_err() {
-                            break;
-                        }
-                    }
-                    recv_res = tokio::time::timeout(UDP_IDLE_TIMEOUT, sock.recv_from(&mut recv_buf)) => {
-                        match recv_res {
-                            Ok(Ok((0, _))) => continue,
-                            Ok(Ok((n, _peer))) => {
-                                if n > max_payload {
-                                    trace!(bytes = n, max = max_payload, "dropping oversized UDP reply");
-                                    continue;
-                                }
-                                if let Some(reply_pkt) = build_ip_udp_packet(
-                                    flow.dst_ip,
-                                    flow.dst_port,
-                                    flow.src_ip,
-                                    flow.src_port,
-                                    &recv_buf[..n],
-                                ) {
-                                    if reply_tx.send(reply_pkt).await.is_err() {
-                                        break;
-                                    }
-                                }
-                            }
-                            _ => break,
-                        }
-                    }
+    let mut recv_buf = vec![0u8; UDP_RECV_BUF_SIZE];
+    let max_payload = match flow.src_ip {
+        IpAddr::V4(_) => MAX_IPV4_UDP_PAYLOAD,
+        IpAddr::V6(_) => MAX_IPV6_UDP_PAYLOAD,
+    };
+    loop {
+        tokio::select! {
+            maybe_pkt = from_tun.recv() => {
+                let Some(data) = maybe_pkt else { break };
+                if sock.send_to(&data, target.clone()).await.is_err() {
+                    break;
                 }
             }
-        });
+            recv_res = tokio::time::timeout(UDP_IDLE_TIMEOUT, sock.recv_from(&mut recv_buf)) => {
+                let n = match recv_res {
+                    Ok(Ok((0, _))) => continue,
+                    Ok(Ok((n, _peer))) => n,
+                    _ => break,
+                };
+                if n > max_payload {
+                    trace!(bytes = n, max = max_payload, "dropping oversized UDP reply");
+                    continue;
+                }
+                let Some(reply_pkt) = build_ip_udp_packet(
+                    flow.dst_ip,
+                    flow.dst_port,
+                    flow.src_ip,
+                    flow.src_port,
+                    &recv_buf[..n],
+                ) else {
+                    continue;
+                };
+                if reply_tx.send(reply_pkt).await.is_err() {
+                    break;
+                }
+            }
+        }
     }
 }
 

@@ -14,9 +14,12 @@ pub enum ProxyProtocol {
     Auto,
 }
 
+/// Sent on proxy and DoH requests so they blend in with ordinary browser traffic.
+pub(crate) const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 /// Flow-control window sizes for HTTP/2 streams and connections.
-pub const H2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024; // 2 MB
-pub const H2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024; // 4 MB
+pub const H2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024;
+pub const H2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct H2ProxyConfig {

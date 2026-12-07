@@ -13,6 +13,19 @@ pub enum KaisenError {
     RuntimeFailed { reason: String },
 }
 
+impl KaisenError {
+    pub(crate) fn invalid_config(reason: impl Into<String>) -> Self {
+        Self::InvalidConfig {
+            reason: reason.into(),
+        }
+    }
+}
+
+/// Trims an optional setting and treats a blank one as unset.
+pub(crate) fn non_blank(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
 #[uniffi::remote(Enum)]
 pub enum ProxyProtocol {
     Http2,

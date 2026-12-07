@@ -41,7 +41,7 @@
 
 ### 5. HTTP/2 & HTTP/3 Proxy Protocol Strictness
 
-- **HTTP/2 (`crates/proxy/src/outbound.rs`):** Strict ALPN `h2` and RFC 9110 §9.3.6 `CONNECT` with `:method = CONNECT`, `:authority = host:port`, `Host` + browser `User-Agent`, and **omitted** `:scheme` and `:path`. Supports N-hop `dialer_proxy` chaining (topologically ordered with cycle detection in `crates/ffi-bridge/src/builder.rs`).
+- **HTTP/2 (`crates/proxy/src/h2/`):** Strict ALPN `h2` and RFC 9110 §9.3.6 `CONNECT` with `:method = CONNECT`, `:authority = host:port`, `Host` + browser `User-Agent`, and **omitted** `:scheme` and `:path`. Supports N-hop `dialer_proxy` chaining (topologically ordered with cycle detection in `crates/ffi-bridge/src/builder/proxies.rs`).
 - **HTTP/3 (`crates/proxy/src/h3/`):** Direct `quinn` + compact RFC 9114 §4.4 / RFC 9204 static-only QPACK framing.
   - Do **not** depend on `h3` 0.0.8 — its `Pseudo::request()` illegally injects `:scheme: https` and `:path: /` on `CONNECT`, causing `H3_MESSAGE_ERROR` on `quic-go/http3` / Liner / Caddy.
   - Strictly omit `:scheme` and `:path`, advertise `SETTINGS_QPACK_MAX_TABLE_CAPACITY = 0`, and open `CONNECT` streams immediately after sending client Control + `SETTINGS` without waiting for server `SETTINGS` (0 extra RTT, matching `phuslu/liner`).
@@ -55,7 +55,7 @@
 
 ### 7. Unified `Outbound` Trait
 
-- All egress transports implement `Outbound` (`crates/vpn-core/src/outbound.rs`) so `Router` and `smoltcp` stay transport-agnostic.
+- All egress transports implement `Outbound` (`crates/vpn-core/src/outbound/`) so `Router` and `smoltcp` stay transport-agnostic.
 
 ## Rust Verification Commands
 

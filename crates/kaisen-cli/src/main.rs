@@ -1,8 +1,11 @@
 mod dotenv;
+mod env_config;
 #[cfg(target_os = "macos")]
 mod macos_tunnel;
 mod probe_proxy;
 mod probe_tailscale;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod tunnel_common;
 #[cfg(target_os = "windows")]
 mod windows_tunnel;
 

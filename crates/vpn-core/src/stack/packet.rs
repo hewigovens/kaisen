@@ -1,4 +1,4 @@
-use crate::dns::{DnsDispatcher, VIRTUAL_DNS_IP};
+use crate::dns::{parse_qname, DnsDispatcher, VIRTUAL_DNS_IP};
 use smoltcp::wire::{IpAddress, IpProtocol, Ipv4Packet, Ipv6Packet, TcpPacket, UdpPacket};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -10,46 +10,63 @@ pub(super) struct TcpFlowKey {
     pub(super) dst_port: u16,
 }
 
-/// Inspect an incoming raw IPv4/IPv6 packet for a TCP SYN (new connection).
-pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
-    let version = pkt.first()? >> 4;
-    match version {
-        4 => {
-            let ip = Ipv4Packet::new_checked(pkt).ok()?;
-            if ip.next_header() != IpProtocol::Tcp {
-                return None;
+/// The parts of an IPv4/IPv6 header the tunnel dispatches on.
+struct IpView<'a> {
+    src: IpAddr,
+    dst: IpAddr,
+    protocol: IpProtocol,
+    payload: &'a [u8],
+    is_fragment: bool,
+}
+
+impl<'a> IpView<'a> {
+    fn parse(pkt: &'a [u8]) -> Option<Self> {
+        match pkt.first()? >> 4 {
+            4 => {
+                let ip = Ipv4Packet::new_checked(pkt).ok()?;
+                Some(Self {
+                    src: IpAddr::V4(ip.src_addr()),
+                    dst: IpAddr::V4(ip.dst_addr()),
+                    protocol: ip.next_header(),
+                    payload: ip.payload(),
+                    is_fragment: ip.frag_offset() != 0 || ip.more_frags(),
+                })
             }
-            let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
-            if tcp.syn() && !tcp.ack() {
-                return Some(TcpFlowKey {
-                    src_ip: IpAddr::V4(ip.src_addr()),
-                    src_port: tcp.src_port(),
-                    dst_ip: IpAddr::V4(ip.dst_addr()),
-                    dst_port: tcp.dst_port(),
-                });
+            6 => {
+                let ip = Ipv6Packet::new_checked(pkt).ok()?;
+                Some(Self {
+                    src: IpAddr::V6(ip.src_addr()),
+                    dst: IpAddr::V6(ip.dst_addr()),
+                    protocol: ip.next_header(),
+                    payload: ip.payload(),
+                    is_fragment: false,
+                })
             }
-            None
+            _ => None,
         }
-        6 => {
-            let ip = Ipv6Packet::new_checked(pkt).ok()?;
-            if ip.next_header() != IpProtocol::Tcp {
-                return None;
-            }
-            let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
-            if tcp.syn() && !tcp.ack() {
-                return Some(TcpFlowKey {
-                    src_ip: IpAddr::V6(ip.src_addr()),
-                    src_port: tcp.src_port(),
-                    dst_ip: IpAddr::V6(ip.dst_addr()),
-                    dst_port: tcp.dst_port(),
-                });
-            }
-            None
+    }
+
+    fn flow(&self, src_port: u16, dst_port: u16) -> TcpFlowKey {
+        TcpFlowKey {
+            src_ip: self.src,
+            src_port,
+            dst_ip: self.dst,
+            dst_port,
         }
-        _ => None,
     }
 }
 
+/// Inspect an incoming raw IPv4/IPv6 packet for a TCP SYN (new connection).
+pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
+    let ip = IpView::parse(pkt)?;
+    if ip.protocol != IpProtocol::Tcp {
+        return None;
+    }
+    let tcp = TcpPacket::new_checked(ip.payload).ok()?;
+    (tcp.syn() && !tcp.ack()).then(|| ip.flow(tcp.src_port(), tcp.dst_port()))
+}
+
+const DNS_HEADER_LEN: usize = 12;
 const LOCAL_DEV_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
 const LOCAL_DEV_TUNNEL_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
 const TUNNEL_PRIMARY_IP: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 1);
@@ -82,12 +99,8 @@ pub fn try_reflect_local_dev_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     Some(reflected)
 }
 
-/// Intercept UDP/53 packets destined for `VIRTUAL_DNS_IP` and craft a raw IPv4+UDP DNS response.
-pub fn try_handle_dns_udp_packet(pkt: &[u8], dns: &DnsDispatcher) -> Option<Vec<u8>> {
-    try_handle_dns_udp_packet_with_domain(pkt, dns).map(|(resp, _)| resp)
-}
-
-/// Same as `try_handle_dns_udp_packet`, also returning the queried domain name if parseable.
+/// Intercept UDP/53 packets destined for `VIRTUAL_DNS_IP` and craft a raw IPv4+UDP DNS response,
+/// also returning the queried domain name if parseable.
 pub fn try_handle_dns_udp_packet_with_domain(
     pkt: &[u8],
     dns: &DnsDispatcher,
@@ -108,7 +121,9 @@ pub fn try_handle_dns_udp_packet_with_domain(
         return None;
     }
 
-    let domain = parse_dns_qname(udp.payload());
+    let domain = parse_qname(udp.payload(), DNS_HEADER_LEN)
+        .map(|(name, _)| name)
+        .filter(|name| !name.is_empty());
     let dns_resp = dns.handle_query(udp.payload())?;
     let src_ip = ip.src_addr();
     let src_port = udp.src_port();
@@ -119,69 +134,14 @@ pub fn try_handle_dns_udp_packet_with_domain(
     ))
 }
 
-fn parse_dns_qname(dns_payload: &[u8]) -> Option<String> {
-    if dns_payload.len() < 13 {
+/// Inspect an incoming raw IPv4/IPv6 packet for an unfragmented UDP datagram.
+pub(super) fn parse_udp_packet(pkt: &[u8]) -> Option<(TcpFlowKey, &[u8])> {
+    let ip = IpView::parse(pkt)?;
+    if ip.protocol != IpProtocol::Udp || ip.is_fragment {
         return None;
     }
-    let mut pos = 12usize;
-    let mut labels = Vec::new();
-    while pos < dns_payload.len() {
-        let len = dns_payload[pos] as usize;
-        pos += 1;
-        if len == 0 {
-            break;
-        }
-        if len > 63 || pos + len > dns_payload.len() {
-            return None;
-        }
-        labels.push(std::str::from_utf8(&dns_payload[pos..pos + len]).ok()?);
-        pos += len;
-    }
-    if labels.is_empty() {
-        None
-    } else {
-        Some(labels.join("."))
-    }
-}
-
-/// Inspect an incoming raw IPv4/IPv6 packet for a UDP datagram.
-pub(super) fn parse_udp_packet(pkt: &[u8]) -> Option<(TcpFlowKey, &[u8])> {
-    let version = pkt.first()? >> 4;
-    match version {
-        4 => {
-            let ip = Ipv4Packet::new_checked(pkt).ok()?;
-            if ip.next_header() != IpProtocol::Udp || ip.frag_offset() != 0 || ip.more_frags() {
-                return None;
-            }
-            let udp = UdpPacket::new_checked(ip.payload()).ok()?;
-            Some((
-                TcpFlowKey {
-                    src_ip: IpAddr::V4(ip.src_addr()),
-                    src_port: udp.src_port(),
-                    dst_ip: IpAddr::V4(ip.dst_addr()),
-                    dst_port: udp.dst_port(),
-                },
-                udp.payload(),
-            ))
-        }
-        6 => {
-            let ip = Ipv6Packet::new_checked(pkt).ok()?;
-            if ip.next_header() != IpProtocol::Udp {
-                return None;
-            }
-            let udp = UdpPacket::new_checked(ip.payload()).ok()?;
-            Some((
-                TcpFlowKey {
-                    src_ip: IpAddr::V6(ip.src_addr()),
-                    src_port: udp.src_port(),
-                    dst_ip: IpAddr::V6(ip.dst_addr()),
-                    dst_port: udp.dst_port(),
-                },
-                udp.payload(),
-            ))
-        }
-        _ => None,
-    }
+    let udp = UdpPacket::new_checked(ip.payload).ok()?;
+    Some((ip.flow(udp.src_port(), udp.dst_port()), udp.payload()))
 }
 
 pub(super) fn build_ip_udp_packet(
@@ -235,7 +195,7 @@ fn build_ipv4_udp_packet(
     buf[9] = 17;
     buf[12..16].copy_from_slice(&src_ip.octets());
     buf[16..20].copy_from_slice(&dst_ip.octets());
-    let ip_cksum = internet_checksum(&buf[..20]);
+    let ip_cksum = !fold_checksum(sum_be_words(0, &buf[..20]));
     buf[10..12].copy_from_slice(&ip_cksum.to_be_bytes());
 
     buf[20..22].copy_from_slice(&src_port.to_be_bytes());
@@ -243,7 +203,7 @@ fn build_ipv4_udp_packet(
     buf[24..26].copy_from_slice(&udp_len.to_be_bytes());
     buf[28..].copy_from_slice(payload);
 
-    let udp_cksum = udp_ipv4_checksum(src_ip, dst_ip, &buf[20..]);
+    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[20..]);
     buf[26..28].copy_from_slice(&udp_cksum.to_be_bytes());
 
     buf
@@ -271,84 +231,38 @@ fn build_ipv6_udp_packet(
     buf[44..46].copy_from_slice(&udp_len.to_be_bytes());
     buf[48..].copy_from_slice(payload);
 
-    let udp_cksum = udp_ipv6_checksum(src_ip, dst_ip, &buf[40..]);
+    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[40..]);
     buf[46..48].copy_from_slice(&udp_cksum.to_be_bytes());
 
     buf
 }
 
-fn udp_ipv6_checksum(src: Ipv6Addr, dst: Ipv6Addr, udp_segment: &[u8]) -> u16 {
-    let mut sum = 0u32;
-    for &[a, b] in src.octets().as_chunks::<2>().0 {
-        sum += u32::from(u16::from_be_bytes([a, b]));
+/// Adds `data` to a ones'-complement sum as big-endian 16-bit words, zero-padding an odd tail.
+fn sum_be_words(mut sum: u32, data: &[u8]) -> u32 {
+    let (words, tail) = data.as_chunks::<2>();
+    for &word in words {
+        sum += u32::from(u16::from_be_bytes(word));
     }
-    for &[a, b] in dst.octets().as_chunks::<2>().0 {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    sum += udp_segment.len() as u32;
-    sum += 17u32;
-
-    let (chunks, rem) = udp_segment.as_chunks::<2>();
-    for &[a, b] in chunks {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    if let Some(&last) = rem.first() {
+    if let Some(&last) = tail.first() {
         sum += u32::from(last) << 8;
     }
-    while (sum >> 16) != 0 {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    let res = !(sum as u16);
-    if res == 0 {
-        0xFFFF
-    } else {
-        res
-    }
+    sum
 }
 
-fn internet_checksum(data: &[u8]) -> u16 {
-    let mut sum = 0u32;
-    let (chunks, rem) = data.as_chunks::<2>();
-    for &[a, b] in chunks {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    if let Some(&last) = rem.first() {
-        sum += u32::from(last) << 8;
-    }
+fn fold_checksum(mut sum: u32) -> u16 {
     while (sum >> 16) != 0 {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
-    !(sum as u16)
+    sum as u16
 }
 
-fn udp_ipv4_checksum(src: Ipv4Addr, dst: Ipv4Addr, udp_segment: &[u8]) -> u16 {
-    let mut sum = 0u32;
-    let src_octets = src.octets();
-    for &[a, b] in src_octets.as_chunks::<2>().0 {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    let dst_octets = dst.octets();
-    for &[a, b] in dst_octets.as_chunks::<2>().0 {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    sum += 17u32;
-    sum += udp_segment.len() as u32;
-
-    let (chunks, rem) = udp_segment.as_chunks::<2>();
-    for &[a, b] in chunks {
-        sum += u32::from(u16::from_be_bytes([a, b]));
-    }
-    if let Some(&last) = rem.first() {
-        sum += u32::from(last) << 8;
-    }
-    while (sum >> 16) != 0 {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    let res = !(sum as u16);
-    if res == 0 {
-        0xFFFF
-    } else {
-        res
+/// UDP checksum over the IPv4 or IPv6 pseudo-header (`src`, `dst`, protocol 17, length) and
+/// the segment. A computed zero is sent as `0xFFFF`, since zero means "no checksum".
+fn udp_checksum(src: &[u8], dst: &[u8], udp_segment: &[u8]) -> u16 {
+    let pseudo_header = sum_be_words(sum_be_words(0, src), dst) + 17 + udp_segment.len() as u32;
+    match !fold_checksum(sum_be_words(pseudo_header, udp_segment)) {
+        0 => 0xFFFF,
+        checksum => checksum,
     }
 }
 
@@ -383,7 +297,9 @@ mod tests {
             &dns_query,
         );
 
-        let reply_pkt = try_handle_dns_udp_packet(&raw_ip_pkt, &dns).expect("expected DNS reply");
+        let (reply_pkt, domain) =
+            try_handle_dns_udp_packet_with_domain(&raw_ip_pkt, &dns).expect("expected DNS reply");
+        assert_eq!(domain.as_deref(), Some("router.tailnet.ts.net"));
         let reply_ip = Ipv4Packet::new_checked(&reply_pkt).unwrap();
         assert_eq!(reply_ip.src_addr(), VIRTUAL_DNS_IP);
         assert_eq!(reply_ip.dst_addr(), Ipv4Addr::new(198, 18, 0, 1));
@@ -424,5 +340,23 @@ mod tests {
             b"dev",
         );
         assert!(try_reflect_local_dev_packet(&other).is_none());
+    }
+
+    #[test]
+    fn test_ipv6_udp_packet_round_trips_with_valid_checksum() {
+        let src: Ipv6Addr = "fd00::1".parse().unwrap();
+        let dst: Ipv6Addr = "2001:db8::53".parse().unwrap();
+        // An odd payload length exercises the zero-padded checksum tail.
+        let raw = build_ip_udp_packet(IpAddr::V6(src), 40000, IpAddr::V6(dst), 443, b"quic!")
+            .expect("expected IPv6 packet");
+
+        let ip = Ipv6Packet::new_checked(&raw).unwrap();
+        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+        assert!(udp.verify_checksum(&IpAddress::Ipv6(src), &IpAddress::Ipv6(dst)));
+
+        let (flow, payload) = parse_udp_packet(&raw).expect("expected UDP flow");
+        assert_eq!((flow.src_ip, flow.src_port), (IpAddr::V6(src), 40000));
+        assert_eq!((flow.dst_ip, flow.dst_port), (IpAddr::V6(dst), 443));
+        assert_eq!(payload, b"quic!");
     }
 }

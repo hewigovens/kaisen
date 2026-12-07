@@ -1,9 +1,9 @@
 use crate::dotenv::parse_target;
-use kaisen_ffi::{validate_proxy, ProxyProfile, ProxyProtocol};
+use crate::env_config::{var, ProxyEnv};
+use kaisen_ffi::validate_proxy;
 use kaisen_proxy::{DohClient, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound};
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
 use kaisen_vpn_core::rules::{decode_first_a_record, encode_dns_a_query, DnsTransport};
-use std::env;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -24,41 +24,10 @@ pub async fn run_doh(
 }
 
 pub async fn run_validate(force_h3: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let host = env::var("KAISEN_PROXY_HOST")
-        .map_err(|_| "KAISEN_PROXY_HOST is required (set in .env or shell)")?;
-    let port: u16 = env::var("KAISEN_PROXY_PORT")
-        .or_else(|_| env::var("KAISEN_PORT"))
-        .unwrap_or_else(|_| "443".to_string())
-        .parse()?;
-    let use_h3 = force_h3
-        || matches!(
-            env::var("KAISEN_PROXY_H3").ok().as_deref(),
-            Some("1" | "true" | "yes")
-        )
-        || matches!(
-            env::var("KAISEN_PROXY_PROTOCOL")
-                .ok()
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("h3" | "http3" | "quic")
-        );
-
-    let profile = ProxyProfile {
-        name: "cli-validate".to_string(),
-        host: host.clone(),
-        port,
-        protocol: if use_h3 {
-            ProxyProtocol::Http3
-        } else {
-            ProxyProtocol::Http2
-        },
-        sni: env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty()),
-        username: env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty()),
-        password: env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty()),
-        dialer_proxy: None,
-        doh_url: env::var("KAISEN_DOH_URL").ok().filter(|s| !s.is_empty()),
-    };
+    let mut proxy = ProxyEnv::require()?;
+    proxy.use_h3 |= force_h3;
+    let profile = proxy.profile("cli-validate");
+    let (host, port) = (&proxy.host, proxy.port);
 
     println!(
         "Validating {host}:{port} via FFI (requested {:?})...",
@@ -81,38 +50,19 @@ pub async fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     kaisen_proxy::ensure_crypto_provider();
 
-    let host = env::var("KAISEN_PROXY_HOST")
-        .map_err(|_| "KAISEN_PROXY_HOST is required (set in .env or shell)")?;
-    let port: u16 = env::var("KAISEN_PROXY_PORT")
-        .or_else(|_| env::var("KAISEN_PORT"))
-        .unwrap_or_else(|_| "443".to_string())
-        .parse()?;
-    let use_h3 = force_h3
-        || matches!(
-            env::var("KAISEN_PROXY_H3").ok().as_deref(),
-            Some("1" | "true" | "yes")
-        )
-        || matches!(
-            env::var("KAISEN_PROXY_PROTOCOL")
-                .ok()
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("h3" | "http3" | "quic")
-        );
-    let sni = env::var("KAISEN_PROXY_SNI").ok().filter(|s| !s.is_empty());
-    let user = env::var("KAISEN_PROXY_USER").ok().filter(|s| !s.is_empty());
-    let pass = env::var("KAISEN_PROXY_PASS").ok().filter(|s| !s.is_empty());
+    let proxy = ProxyEnv::require()?;
+    let use_h3 = force_h3 || proxy.use_h3;
+    let port = proxy.port;
 
     let target_str = target_arg
-        .or_else(|| env::var("KAISEN_TARGET").ok().filter(|s| !s.is_empty()))
+        .or_else(|| var("KAISEN_TARGET"))
         .unwrap_or_else(|| "ifconfig.me:80".to_string());
     let target = parse_target(&target_str)?;
 
-    let mut cfg = H2ProxyConfig::new("probe", host, port);
-    cfg.sni = sni;
-    if let Some(u) = user {
-        cfg = cfg.with_basic_auth(u, pass.unwrap_or_default());
+    let mut cfg = H2ProxyConfig::new("probe", proxy.host, port);
+    cfg.sni = proxy.sni;
+    if let Some(user) = proxy.username {
+        cfg = cfg.with_basic_auth(user, proxy.password.unwrap_or_default());
     }
 
     let proto_label = if use_h3 { "H3 (QUIC)" } else { "H2" };
