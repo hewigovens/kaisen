@@ -4,8 +4,8 @@ Load this guide only when bumping versions, uploading to TestFlight / App Store 
 
 ## Apple (TestFlight & App Store Connect)
 
-- **App ID:** `ASC_APP_ID=6842267958` (always override explicitly when reading shared `.env` files that may define another app ID).
-- **Credentials:** `./scripts/testflight.sh` reads only App Store Connect / TestFlight keys (`ASC_*`, `APP_STORE_CONNECT_*`, `TESTFLIGHT_GROUP`) from `${TESTFLIGHT_ENV_FILE:-.env}` (e.g. `TESTFLIGHT_ENV_FILE=../inspect/.env`), expanding `$HOME` / `${HOME}` in values and leading `~` in `APP_STORE_CONNECT_KEY_PATH`. Never commit or print credentials.
+- **App ID & group:** keep `ASC_APP_ID=6842267958` and `TESTFLIGHT_GROUP="Public Beta"` in the repository `.env`. Without `TESTFLIGHT_GROUP` the build is uploaded but assigned to no tester group, so it never shows up in TestFlight.
+- **Credentials:** `./scripts/testflight.sh` reads only App Store Connect / TestFlight keys (`ASC_*`, `APP_STORE_CONNECT_*`, `TESTFLIGHT_GROUP`) from the repository `.env` and then from `TESTFLIGHT_ENV_FILE` (e.g. `TESTFLIGHT_ENV_FILE=../inspect/.env` for shared credentials); the first value found wins, so the repository `.env` overrides another app's ID or group. It expands `$HOME` / `${HOME}` in values and leading `~` in `APP_STORE_CONNECT_KEY_PATH`. Never commit or print credentials.
 - **Availability & Privacy:** Free, excluding `CHN`; privacy policy URL points to the `## Privacy` section in `README.md`.
 - **Versioning:** Bump `CFBundleVersion` (build number) in `ios/KaisenApp/Info.plist`, `ios/KaisenPacketTunnel/Info.plist`, and `ios/KaisenWidget/Info.plist` before archiving.
 - **Build & Archive:**

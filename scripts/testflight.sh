@@ -19,10 +19,12 @@ for arg in "$@"; do
   fi
 done
 
+# Reads the repository .env first, so app-specific values (ASC_APP_ID, TESTFLIGHT_GROUP) win
+# over a credentials file shared with other apps via TESTFLIGHT_ENV_FILE.
 load_env() {
-  local env_file="${TESTFLIGHT_ENV_FILE:-$ROOT_DIR/.env}"
-  if [[ -f "$env_file" ]]; then
-    local line key val
+  local env_file line key val
+  for env_file in "$ROOT_DIR/.env" "${TESTFLIGHT_ENV_FILE:-}"; do
+    [[ -f "$env_file" ]] || continue
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(ASC_KEY_ID|ASC_ISSUER_ID|ASC_PRIVATE_KEY_PATH|ASC_APP_ID|APP_STORE_CONNECT_KEY_ID|APP_STORE_CONNECT_ISSUER_ID|APP_STORE_CONNECT_KEY_PATH|TESTFLIGHT_GROUP)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]] || continue
       key="${BASH_REMATCH[2]}"
@@ -36,7 +38,7 @@ load_env() {
         export "$key=$val"
       fi
     done < "$env_file"
-  fi
+  done
 
   if [[ -z "${ASC_KEY_ID:-}" && -n "${APP_STORE_CONNECT_KEY_ID:-}" ]]; then
     export ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID"
@@ -149,11 +151,13 @@ archive_and_export() {
 
   if [[ -n "${TESTFLIGHT_GROUP:-}" ]]; then
     echo "==> Publishing $platform ($version build $build_num) to TestFlight group '$TESTFLIGHT_GROUP'..."
+    # An external group only receives a build once it is submitted for beta app review.
     asc publish testflight \
       --app "$app_id" \
       "$artifact_flag" "$artifact_path" \
       --group "$TESTFLIGHT_GROUP" \
       --platform "$asc_platform" \
+      --submit --confirm \
       --wait
   else
     echo "==> Uploading $platform ($version build $build_num) to App Store Connect (app $app_id)..."
