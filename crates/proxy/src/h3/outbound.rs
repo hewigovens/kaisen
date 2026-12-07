@@ -1,38 +1,45 @@
 use super::framing::{
-    encode_connect_headers_frame, encode_control_settings, encode_varint,
-    read_connect_response_status, read_frame_header, H3_FRAME_DATA,
+    encode_connect_headers_frame, encode_control_settings, read_connect_response_status,
 };
+use super::stream::H3TunnelStream;
 use crate::config::H2ProxyConfig;
+use crate::pool::SessionPool;
 use async_trait::async_trait;
 use kaisen_vpn_core::outbound::{
     bind_udp_protected, AsyncReadWrite, Outbound, SocketProtector, TargetAddr,
 };
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const H3_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const H3_PER_ADDR_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const H3_PER_ADDR_TIMEOUT: Duration = Duration::from_secs(2);
 const H3_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const H3_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const H3_STREAM_WINDOW: u32 = 2 * 1024 * 1024;
 const H3_CONN_WINDOW: u32 = 4 * 1024 * 1024;
-const H3_DUPLEX_BUF: usize = 32 * 1024;
+const H3_UDP_SOCK_BUF_SIZE: usize = 2 * 1024 * 1024;
+/// Upper bound for QUIC MTU discovery. Some paths (e.g. a 1460-byte cloud MTU) pass the
+/// 1452-byte probe but then drop a share of full-size packets, which collapses the congestion
+/// window on upload; 1350 is the datagram size Chrome and Cloudflare use on the public internet.
+const H3_MAX_UDP_PAYLOAD: u16 = 1350;
 
 struct PooledH3 {
-    session_id: u64,
-    generation: u64,
     endpoint: quinn::Endpoint,
     connection: quinn::Connection,
     /// Must remain open (never finished) for the lifetime of the HTTP/3 connection (RFC 9114 §6.2.1).
     _control_send: quinn::SendStream,
+}
+
+impl PooledH3 {
+    fn close(&self, reason: &[u8]) {
+        self.connection.close(0u32.into(), reason);
+        self.endpoint.close(0u32.into(), reason);
+    }
 }
 
 /// Multiplexed HTTP/3 (QUIC) `CONNECT` proxy outbound (RFC 9114 §4.4).
@@ -46,9 +53,8 @@ pub struct H3ProxyOutbound {
     config: H2ProxyConfig,
     protector: Option<Arc<dyn SocketProtector>>,
     tls_config: Arc<rustls::ClientConfig>,
-    pool: Mutex<Option<PooledH3>>,
-    generation: AtomicU64,
-    next_session_id: AtomicU64,
+    pool: SessionPool<Arc<PooledH3>>,
+    connect_timeout: Duration,
 }
 
 impl H3ProxyOutbound {
@@ -62,10 +68,15 @@ impl H3ProxyOutbound {
             config,
             protector,
             tls_config,
-            pool: Mutex::new(None),
-            generation: AtomicU64::new(0),
-            next_session_id: AtomicU64::new(1),
+            pool: SessionPool::new(),
+            connect_timeout: H3_CONNECT_TIMEOUT,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
     }
 
     pub(crate) async fn ensure_session(&self) -> io::Result<()> {
@@ -73,45 +84,39 @@ impl H3ProxyOutbound {
         Ok(())
     }
 
-    pub fn invalidate_pool(&self) {
-        let new_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut guard) = self.pool.try_lock() {
-            if guard.as_ref().is_some_and(|p| p.generation != new_gen) {
-                if let Some(old) = guard.take() {
-                    old.connection.close(0u32.into(), b"network changed");
-                    old.endpoint.close(0u32.into(), b"network changed");
-                }
-            }
-        }
+    pub(crate) fn has_active_session(&self) -> bool {
+        self.pool
+            .has_live(|p| p.connection.close_reason().is_none())
+    }
+
+    fn invalidate_pool(&self) {
+        self.pool
+            .on_network_changed(|old| old.close(b"network changed"));
     }
 
     async fn get_or_connect(&self) -> io::Result<(u64, quinn::Connection)> {
-        let mut guard = self.pool.lock().await;
-        let current_gen = self.generation.load(Ordering::SeqCst);
-
-        if let Some(existing) = guard.as_ref() {
-            if existing.generation == current_gen && existing.connection.close_reason().is_none() {
-                return Ok((existing.session_id, existing.connection.clone()));
-            }
-            if let Some(old) = guard.take() {
-                old.connection.close(0u32.into(), b"stale");
-                old.endpoint.close(0u32.into(), b"stale");
-            }
-        }
-
-        let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-        let pooled = tokio::time::timeout(
-            H3_CONNECT_TIMEOUT,
-            self.establish_session(session_id, current_gen),
-        )
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "QUIC session connect timed out"))??;
-        let conn = pooled.connection.clone();
-        *guard = Some(pooled);
-        Ok((session_id, conn))
+        let (session_id, pooled) = self
+            .pool
+            .get_or_connect(
+                |p| p.connection.close_reason().is_none(),
+                |old| old.close(b"stale"),
+                |_| async move {
+                    tokio::time::timeout(H3_CONNECT_TIMEOUT, self.establish_session())
+                        .await
+                        .map_err(|_| {
+                            io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "QUIC session connect timed out",
+                            )
+                        })?
+                        .map(Arc::new)
+                },
+            )
+            .await?;
+        Ok((session_id, pooled.connection.clone()))
     }
 
-    async fn establish_session(&self, session_id: u64, current_gen: u64) -> io::Result<PooledH3> {
+    async fn establish_session(&self) -> io::Result<PooledH3> {
         let addrs = self.resolve_proxy_addrs().await?;
         let sni = self
             .config
@@ -175,8 +180,6 @@ impl H3ProxyOutbound {
 
         info!(proxy = %self.config.name, "H3 proxy session established");
         Ok(PooledH3 {
-            session_id,
-            generation: current_gen,
             endpoint,
             connection,
             _control_send: control_send,
@@ -189,6 +192,9 @@ impl H3ProxyOutbound {
         sni: &str,
     ) -> io::Result<(quinn::Endpoint, quinn::Connection)> {
         let std_udp = bind_udp_protected(proxy_addr.is_ipv6(), self.protector.as_deref())?;
+        let sock_ref = socket2::SockRef::from(&std_udp);
+        let _ = sock_ref.set_recv_buffer_size(H3_UDP_SOCK_BUF_SIZE);
+        let _ = sock_ref.set_send_buffer_size(H3_UDP_SOCK_BUF_SIZE);
         let runtime = quinn::default_runtime()
             .ok_or_else(|| io::Error::other("no async runtime available for quinn"))?;
         let mut endpoint =
@@ -209,6 +215,9 @@ impl H3ProxyOutbound {
         transport.stream_receive_window(H3_STREAM_WINDOW.into());
         transport.receive_window(H3_CONN_WINDOW.into());
         transport.send_window(H3_CONN_WINDOW.into());
+        let mut mtu_discovery = quinn::MtuDiscoveryConfig::default();
+        mtu_discovery.upper_bound(H3_MAX_UDP_PAYLOAD);
+        transport.mtu_discovery_config(Some(mtu_discovery));
 
         let mut client_cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
         client_cfg.transport_config(Arc::new(transport));
@@ -233,14 +242,64 @@ impl H3ProxyOutbound {
         }
     }
 
-    async fn invalidate_if_session(&self, session_id: u64) {
-        let mut guard = self.pool.lock().await;
-        if guard.as_ref().is_some_and(|p| p.session_id == session_id) {
-            if let Some(old) = guard.take() {
-                old.connection.close(0u32.into(), b"reset");
-                old.endpoint.close(0u32.into(), b"reset");
-            }
+    async fn try_connect_once(
+        &self,
+        conn: &quinn::Connection,
+        authority: &str,
+        auth_header: Option<&[u8]>,
+    ) -> Result<Box<dyn AsyncReadWrite>, (io::Error, bool)> {
+        let (mut send, mut recv) = conn
+            .open_bi()
+            .await
+            .map_err(|e| (io::Error::other(format!("H3 open_bi error: {e}")), true))?;
+
+        let headers_frame =
+            encode_connect_headers_frame(authority, DEFAULT_USER_AGENT, auth_header);
+        if let Err(err) = send.write_all(&headers_frame).await {
+            return Err((
+                io::Error::other(format!("H3 CONNECT write error: {err}")),
+                conn.close_reason().is_some(),
+            ));
         }
+
+        let status = match tokio::time::timeout(
+            self.connect_timeout,
+            read_connect_response_status(&mut recv),
+        )
+        .await
+        {
+            Ok(Ok(s)) => s,
+            Ok(Err(err)) => {
+                let dead = conn.close_reason().is_some();
+                if !dead {
+                    let _ = send.reset(0u32.into());
+                }
+                return Err((err, dead));
+            }
+            Err(_) => {
+                let _ = send.reset(0u32.into());
+                return Err((
+                    io::Error::new(io::ErrorKind::TimedOut, "H3 CONNECT response timed out"),
+                    false,
+                ));
+            }
+        };
+
+        if status != 200 {
+            let _ = send.finish();
+            return Err((
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "H3 proxy '{}' rejected CONNECT {authority} with status {status}",
+                        self.config.name
+                    ),
+                ),
+                false,
+            ));
+        }
+
+        Ok(Box::new(H3TunnelStream::new(send, recv)))
     }
 
     async fn open_connect_stream(&self, authority: &str) -> io::Result<Box<dyn AsyncReadWrite>> {
@@ -248,89 +307,21 @@ impl H3ProxyOutbound {
         let mut last_err = None;
         for attempt in 0..2 {
             let (session_id, conn) = self.get_or_connect().await?;
-
-            let (mut send, mut recv) = match conn.open_bi().await {
-                Ok(pair) => pair,
-                Err(err) => {
-                    warn!(
-                        proxy = %self.config.name,
-                        attempt,
-                        error = %err,
-                        "H3 open_bi failed; resetting session"
-                    );
-                    self.invalidate_if_session(session_id).await;
-                    last_err = Some(io::Error::other(format!("H3 open_bi error: {err}")));
-                    continue;
-                }
-            };
-
-            let headers_frame = encode_connect_headers_frame(
-                authority,
-                DEFAULT_USER_AGENT,
-                auth_header.as_ref().map(|v| v.as_bytes()),
-            );
-            if let Err(err) = send.write_all(&headers_frame).await {
-                if conn.close_reason().is_some() {
-                    warn!(
-                        proxy = %self.config.name,
-                        attempt,
-                        error = %err,
-                        "H3 CONNECT write failed on closed connection; resetting session"
-                    );
-                    self.invalidate_if_session(session_id).await;
-                    last_err = Some(io::Error::other(format!("H3 CONNECT write error: {err}")));
-                    continue;
-                }
-                return Err(io::Error::other(format!("H3 CONNECT write error: {err}")));
-            }
-
-            let status = match tokio::time::timeout(
-                H3_CONNECT_TIMEOUT,
-                read_connect_response_status(&mut recv),
-            )
-            .await
+            match self
+                .try_connect_once(&conn, authority, auth_header.as_ref().map(|v| v.as_bytes()))
+                .await
             {
-                Ok(Ok(s)) => s,
-                Ok(Err(err)) => {
-                    if conn.close_reason().is_some() {
-                        warn!(
-                            proxy = %self.config.name,
-                            attempt,
-                            error = %err,
-                            "H3 CONNECT response error on closed connection; resetting session"
-                        );
-                        self.invalidate_if_session(session_id).await;
-                        last_err = Some(err);
-                        continue;
-                    }
-                    let _ = send.reset(0u32.into());
-                    return Err(err);
+                Ok(stream) => return Ok(stream),
+                Err((err, true)) => {
+                    warn!(proxy = %self.config.name, attempt, error = %err, "H3 session dead; resetting");
+                    self.pool
+                        .evict_if(session_id, |old| old.close(b"reset"))
+                        .await;
+                    last_err = Some(err);
                 }
-                Err(_) => {
-                    // Fail only this stream; keep the pooled QUIC connection alive for other flows.
-                    let _ = send.reset(0u32.into());
-                    let _ = recv.stop(0u32.into());
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "H3 CONNECT response timed out",
-                    ));
-                }
-            };
-
-            if status != 200 {
-                let _ = send.finish();
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "H3 proxy '{}' rejected CONNECT {authority} with status {status}",
-                        self.config.name
-                    ),
-                ));
+                Err((err, false)) => return Err(err),
             }
-
-            return Ok(Box::new(bridge_h3_stream(send, recv)));
         }
-
         Err(last_err.unwrap_or_else(|| io::Error::other("H3 CONNECT failed")))
     }
 
@@ -355,81 +346,6 @@ impl H3ProxyOutbound {
     }
 }
 
-/// Bridge an established HTTP/3 `CONNECT` QUIC stream (framed in H3 `DATA` frames)
-/// to a standard `AsyncRead + AsyncWrite` byte stream.
-fn bridge_h3_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-) -> tokio::io::DuplexStream {
-    let (client, server) = tokio::io::duplex(H3_DUPLEX_BUF);
-    let (mut app_rx, mut app_tx) = tokio::io::split(server);
-
-    tokio::spawn(async move {
-        let mut buf = vec![0u8; 16 * 1024];
-        let mut hdr = Vec::with_capacity(16);
-        loop {
-            match app_rx.read(&mut buf).await {
-                Ok(0) => {
-                    let _ = send.finish();
-                    break;
-                }
-                Ok(n) => {
-                    hdr.clear();
-                    encode_varint(&mut hdr, H3_FRAME_DATA);
-                    encode_varint(&mut hdr, n as u64);
-                    if send.write_all(&hdr).await.is_err()
-                        || send.write_all(&buf[..n]).await.is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(_) => {
-                    let _ = send.reset(0u32.into());
-                    break;
-                }
-            }
-        }
-    });
-
-    tokio::spawn(async move {
-        let mut buf = vec![0u8; 16 * 1024];
-        loop {
-            let (frame_type, frame_len) = match read_frame_header(&mut recv).await {
-                Ok(Some(h)) => h,
-                Ok(None) | Err(_) => break,
-            };
-
-            let mut remaining = frame_len;
-            if frame_type == H3_FRAME_DATA {
-                while remaining > 0 {
-                    let to_read = (remaining as usize).min(buf.len());
-                    if recv.read_exact(&mut buf[..to_read]).await.is_err() {
-                        let _ = app_tx.shutdown().await;
-                        return;
-                    }
-                    if app_tx.write_all(&buf[..to_read]).await.is_err() {
-                        let _ = recv.stop(0u32.into());
-                        return;
-                    }
-                    remaining -= to_read as u64;
-                }
-            } else {
-                while remaining > 0 {
-                    let to_read = (remaining as usize).min(buf.len());
-                    if recv.read_exact(&mut buf[..to_read]).await.is_err() {
-                        let _ = app_tx.shutdown().await;
-                        return;
-                    }
-                    remaining -= to_read as u64;
-                }
-            }
-        }
-        let _ = app_tx.shutdown().await;
-    });
-
-    client
-}
-
 #[async_trait]
 impl Outbound for H3ProxyOutbound {
     fn name(&self) -> &str {
@@ -441,16 +357,17 @@ impl Outbound for H3ProxyOutbound {
         self.open_connect_stream(&authority).await
     }
 
+    async fn prewarm(&self) {
+        let _ = self.ensure_session().await;
+    }
+
     fn on_network_changed(&self) {
         self.invalidate_pool();
     }
 
     async fn shutdown(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        let mut guard = self.pool.lock().await;
-        if let Some(old) = guard.take() {
-            old.connection.close(0u32.into(), b"shutdown");
-            old.endpoint.close(0u32.into(), b"shutdown");
+        if let Some(old) = self.pool.take_and_bump().await {
+            old.close(b"shutdown");
         }
     }
 }
@@ -472,28 +389,18 @@ fn build_h3_tls_config(config: &H2ProxyConfig) -> io::Result<Arc<rustls::ClientC
 
 #[cfg(test)]
 mod tests {
-    use super::super::framing::{qpack_literal_static_name, H3_FRAME_HEADERS};
+    use super::super::framing::{
+        encode_varint, qpack_literal_static_name, read_frame_header, H3_FRAME_DATA,
+        H3_FRAME_HEADERS,
+    };
     use super::*;
-    use rcgen::generate_simple_self_signed;
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-    use rustls::RootCertStore;
+    use crate::test_support::self_signed_tls_config;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn spawn_mock_h3_proxy(
         expected_auth: Option<&'static str>,
-    ) -> (SocketAddr, RootCertStore) {
-        crate::ensure_crypto_provider();
-        let cert = generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let cert_der = CertificateDer::from(cert.cert.der().to_vec());
-        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-
-        let mut roots = RootCertStore::empty();
-        roots.add(cert_der.clone()).unwrap();
-
-        let mut server_tls = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
-        server_tls.alpn_protocols = vec![b"h3".to_vec()];
+    ) -> (SocketAddr, Arc<rustls::RootCertStore>) {
+        let (server_tls, roots) = self_signed_tls_config(b"h3");
 
         let quic_server_cfg = quinn::ServerConfig::with_crypto(Arc::new(
             quinn::crypto::rustls::QuicServerConfig::try_from(server_tls).unwrap(),
@@ -575,7 +482,7 @@ mod tests {
         let mut cfg =
             H2ProxyConfig::new("test-h3", "127.0.0.1", addr.port()).with_basic_auth("user", "pass");
         cfg.sni = Some("localhost".to_string());
-        cfg.custom_roots = Some(Arc::new(roots));
+        cfg.custom_roots = Some(roots);
 
         let outbound = Arc::new(H3ProxyOutbound::new(cfg, None).unwrap());
 
@@ -613,7 +520,7 @@ mod tests {
         let mut cfg = H2ProxyConfig::new("test-h3-bad", "127.0.0.1", addr.port())
             .with_basic_auth("user", "wrong");
         cfg.sni = Some("localhost".to_string());
-        cfg.custom_roots = Some(Arc::new(roots));
+        cfg.custom_roots = Some(roots);
 
         let outbound = H3ProxyOutbound::new(cfg, None).unwrap();
         let err = outbound
@@ -623,5 +530,123 @@ mod tests {
             .expect("expected 407 rejection");
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         assert!(err.to_string().contains("407"));
+    }
+
+    #[tokio::test]
+    async fn test_h3_download_with_uninit_bytes_mut_read_buf() {
+        let (addr, roots) = spawn_mock_h3_proxy(None).await;
+        let mut cfg = H2ProxyConfig::new("test-h3-uninit", "127.0.0.1", addr.port());
+        cfg.sni = Some("localhost".to_string());
+        cfg.custom_roots = Some(roots);
+
+        let outbound = H3ProxyOutbound::new(cfg, None).unwrap();
+        let mut s = outbound
+            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
+            .await
+            .unwrap();
+
+        let payload = vec![0x5Au8; 4096];
+        s.write_all(&payload).await.unwrap();
+
+        let mut received = Vec::new();
+        let mut uninit_buf = bytes::BytesMut::with_capacity(16 * 1024);
+        while received.len() < payload.len() {
+            uninit_buf.clear();
+            let n = s.read_buf(&mut uninit_buf).await.unwrap();
+            assert!(n > 0);
+            received.extend_from_slice(&uninit_buf);
+        }
+        assert_eq!(received, payload);
+        outbound.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_h3_upload_drains_tail_past_flow_control_without_flush() {
+        let (server_tls, roots) = self_signed_tls_config(b"h3");
+
+        // Tiny 8 KiB stream receive window so a 64 KiB upload hits QUIC flow control.
+        let mut transport = quinn::TransportConfig::default();
+        transport.stream_receive_window((8 * 1024u32).into());
+        transport.receive_window((16 * 1024u32).into());
+        let mut quic_server_cfg = quinn::ServerConfig::with_crypto(Arc::new(
+            quinn::crypto::rustls::QuicServerConfig::try_from(server_tls).unwrap(),
+        ));
+        quic_server_cfg.transport_config(Arc::new(transport));
+
+        let endpoint =
+            quinn::Endpoint::server(quic_server_cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = endpoint.local_addr().unwrap();
+
+        let expected_bytes = 64 * 1024usize;
+        tokio::spawn(async move {
+            let Some(incoming) = endpoint.accept().await else {
+                return;
+            };
+            let Ok(conn) = incoming.await else { return };
+            let Ok((mut send, mut recv)) = conn.accept_bi().await else {
+                return;
+            };
+            let Ok(Some((H3_FRAME_HEADERS, hlen))) = read_frame_header(&mut recv).await else {
+                return;
+            };
+            let mut hbuf = vec![0u8; hlen as usize];
+            if recv.read_exact(&mut hbuf).await.is_err() {
+                return;
+            }
+            // Send 200 OK response headers.
+            let mut resp = Vec::new();
+            encode_varint(&mut resp, H3_FRAME_HEADERS);
+            encode_varint(&mut resp, 3);
+            resp.extend_from_slice(&[0x00, 0x00, 0xd9]);
+            let _ = send.write_all(&resp).await;
+
+            // Pause briefly so the client definitely blocks on the 8 KiB stream window first.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let mut total = 0usize;
+            while total < expected_bytes {
+                let Ok(Some((ft, fl))) = read_frame_header(&mut recv).await else {
+                    return;
+                };
+                let mut payload = vec![0u8; fl as usize];
+                if recv.read_exact(&mut payload).await.is_err() {
+                    return;
+                }
+                if ft == H3_FRAME_DATA {
+                    total += payload.len();
+                }
+            }
+            // Echo a single confirmation byte once all 64 KiB arrived.
+            let mut echo = Vec::new();
+            encode_varint(&mut echo, H3_FRAME_DATA);
+            encode_varint(&mut echo, 1);
+            echo.push(0x42);
+            let _ = send.write_all(&echo).await;
+            let _ = send.finish();
+            // Keep the server connection alive until the client finishes reading the echo byte.
+            let _ = conn.closed().await;
+        });
+
+        let mut cfg = H2ProxyConfig::new("test-h3-fc", "127.0.0.1", addr.port());
+        cfg.sni = Some("localhost".to_string());
+        cfg.custom_roots = Some(roots);
+        let outbound = H3ProxyOutbound::new(cfg, None).unwrap();
+
+        let mut s = outbound
+            .dial_tcp(TargetAddr::Domain("example.com".to_string(), 443))
+            .await
+            .unwrap();
+
+        // Write 64 KiB without calling flush() or shutdown() — mirrors tunnel bridge behavior.
+        let data = vec![0xABu8; expected_bytes];
+        s.write_all(&data).await.unwrap();
+
+        let mut ack = [0u8; 1];
+        tokio::time::timeout(Duration::from_secs(3), s.read_exact(&mut ack))
+            .await
+            .expect("upload tail must not stall waiting for flush")
+            .unwrap();
+        assert_eq!(ack[0], 0x42);
+        outbound.shutdown().await;
     }
 }

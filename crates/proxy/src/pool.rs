@@ -29,6 +29,15 @@ impl<S> SessionPool<S> {
         }
     }
 
+    pub(crate) fn has_live(&self, is_live: impl FnOnce(&S) -> bool) -> bool {
+        let current_gen = self.generation.load(Ordering::SeqCst);
+        self.slot.try_lock().is_ok_and(|guard| {
+            guard
+                .as_ref()
+                .is_some_and(|e| e.generation == current_gen && is_live(&e.session))
+        })
+    }
+
     pub(crate) async fn get_or_connect<F, Fut>(
         &self,
         is_live: impl Fn(&S) -> bool,
@@ -94,6 +103,11 @@ impl<S> SessionPool<S> {
             });
         }
     }
+
+    pub(crate) async fn take_and_bump(&self) -> Option<S> {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.slot.lock().await.take().map(|e| e.session)
+    }
 }
 
 fn evict_entry<S>(slot: &mut Option<PooledEntry<S>>, session_id: u64) -> Option<S> {
@@ -120,5 +134,56 @@ impl<S> SessionEvictor<S> {
     pub(crate) async fn evict(self, session_id: u64) {
         let mut guard = self.slot.lock().await;
         evict_entry(&mut guard, session_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_evict_by_stale_id_is_noop() {
+        let pool: SessionPool<u32> = SessionPool::new();
+        let (id1, _) = pool
+            .get_or_connect(|_| true, |_| {}, |_| async { Ok(10) })
+            .await
+            .unwrap();
+        pool.evict_if(id1, |_| {}).await;
+        let (id2, s2) = pool
+            .get_or_connect(|_| true, |_| {}, |_| async { Ok(20) })
+            .await
+            .unwrap();
+        assert_ne!(id1, id2);
+        assert_eq!(s2, 20);
+
+        let mut evicted = None;
+        pool.evict_if(id1, |s| evicted = Some(s)).await;
+        assert_eq!(evicted, None);
+        pool.evictor().evict(id1).await;
+        assert!(pool.has_live(|_| true));
+    }
+
+    #[tokio::test]
+    async fn test_generation_bump_rejects_older_session() {
+        let pool: SessionPool<u32> = SessionPool::new();
+        let (id1, s1) = pool
+            .get_or_connect(|_| true, |_| {}, |_| async { Ok(1) })
+            .await
+            .unwrap();
+        assert_eq!(s1, 1);
+
+        let mut cleared = None;
+        pool.on_network_changed(move |s| {
+            let _ = s;
+        });
+        assert!(!pool.has_live(|_| true));
+
+        let (id2, s2) = pool
+            .get_or_connect(|_| true, |s| cleared = Some(s), |_| async { Ok(2) })
+            .await
+            .unwrap();
+        assert_ne!(id1, id2);
+        assert_eq!(s2, 2);
+        assert!(pool.has_live(|_| true));
     }
 }

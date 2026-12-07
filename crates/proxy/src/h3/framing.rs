@@ -1,3 +1,4 @@
+use bytes::BufMut;
 use std::io;
 
 // HTTP/3 stream & frame constants (RFC 9114).
@@ -8,15 +9,15 @@ pub(super) const H3_FRAME_SETTINGS: u64 = 0x04;
 pub(super) const H3_SETTINGS_QPACK_MAX_TABLE_CAPACITY: u64 = 0x01;
 
 /// Encode a QUIC variable-length integer (RFC 9000 §16).
-pub(super) fn encode_varint(out: &mut Vec<u8>, v: u64) {
+pub(super) fn encode_varint(out: &mut impl BufMut, v: u64) {
     if v < (1 << 6) {
-        out.push(v as u8);
+        out.put_u8(v as u8);
     } else if v < (1 << 14) {
-        out.extend_from_slice(&((v as u16) | 0x4000).to_be_bytes());
+        out.put_u16((v as u16) | 0x4000);
     } else if v < (1 << 30) {
-        out.extend_from_slice(&((v as u32) | 0x8000_0000).to_be_bytes());
+        out.put_u32((v as u32) | 0x8000_0000);
     } else {
-        out.extend_from_slice(&(v | 0xc000_0000_0000_0000).to_be_bytes());
+        out.put_u64(v | 0xc000_0000_0000_0000);
     }
 }
 

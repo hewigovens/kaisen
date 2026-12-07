@@ -108,6 +108,10 @@ impl H2ProxyOutbound {
             .await
     }
 
+    pub(crate) async fn ensure_session(&self) -> io::Result<()> {
+        let _ = self.get_or_connect().await?;
+        Ok(())
+    }
     async fn establish_h2_connection(&self, session_id: u64) -> io::Result<SendRequest<Bytes>> {
         let transport: Box<dyn AsyncReadWrite> = if let Some(ref upstream) = self.dialer {
             let target = match self.config.host.parse::<std::net::IpAddr>() {
@@ -363,6 +367,10 @@ impl Outbound for H2ProxyOutbound {
                 Ok(Box::new(stream))
             }
         }
+    }
+
+    async fn prewarm(&self) {
+        let _ = self.ensure_session().await;
     }
 
     fn on_network_changed(&self) {
