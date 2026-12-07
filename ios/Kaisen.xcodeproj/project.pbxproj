@@ -123,7 +123,9 @@
       "isa": "PBXGroup",
       "children": [
         "F00000000000000000000003",
-        "F00000000000000000000037"
+        "F00000000000000000000037",
+        "F00000000000000000000044",
+        "F00000000000000000000045"
       ],
       "path": "State",
       "sourceTree": "<group>"
@@ -169,7 +171,10 @@
       "children": [
         "F00000000000000000000006",
         "F00000000000000000000007",
-        "F00000000000000000000008"
+        "F00000000000000000000008",
+        "F00000000000000000000041",
+        "F00000000000000000000042",
+        "F00000000000000000000043"
       ],
       "path": "KaisenPacketTunnel",
       "sourceTree": "<group>"
@@ -182,7 +187,9 @@
         "F00000000000000000000014",
         "F00000000000000000000022",
         "F00000000000000000000025",
-        "F00000000000000000000036"
+        "F00000000000000000000036",
+        "F00000000000000000000039",
+        "F00000000000000000000040"
       ],
       "path": "Shared",
       "sourceTree": "<group>"
@@ -610,7 +617,11 @@
         "B00000000000000000000031",
         "B00000000000000000000037",
         "B00000000000000000000039",
-        "B00000000000000000000040"
+        "B00000000000000000000040",
+        "B00000000000000000000041",
+        "B00000000000000000000044",
+        "B00000000000000000000050",
+        "B00000000000000000000051"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     },
@@ -743,7 +754,12 @@
         "B00000000000000000000019",
         "B00000000000000000000020",
         "B00000000000000000000008",
-        "B00000000000000000000028"
+        "B00000000000000000000028",
+        "B00000000000000000000042",
+        "B00000000000000000000045",
+        "B00000000000000000000047",
+        "B00000000000000000000048",
+        "B00000000000000000000049"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     },
@@ -789,7 +805,10 @@
         "F00000000000000000000032",
         "F00000000000000000000033",
         "F00000000000000000000034",
-        "F00000000000000000000035"
+        "F00000000000000000000035",
+        "F00000000000000000000046",
+        "F00000000000000000000047",
+        "F00000000000000000000048"
       ],
       "path": "KaisenWidget",
       "sourceTree": "<group>"
@@ -932,7 +951,12 @@
         "B00000000000000000000033",
         "B00000000000000000000034",
         "B00000000000000000000035",
-        "B00000000000000000000038"
+        "B00000000000000000000038",
+        "B00000000000000000000043",
+        "B00000000000000000000046",
+        "B00000000000000000000052",
+        "B00000000000000000000053",
+        "B00000000000000000000054"
       ],
       "runOnlyForDeploymentPostprocessing": "0"
     },
@@ -993,6 +1017,122 @@
     "B00000000000000000000040": {
       "isa": "PBXBuildFile",
       "fileRef": "F00000000000000000000038"
+    },
+    "F00000000000000000000039": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenProfileSettings+Storage.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000041": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000039"
+    },
+    "B00000000000000000000042": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000039"
+    },
+    "B00000000000000000000043": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000039"
+    },
+    "F00000000000000000000040": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenProfileSettings+FFI.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000044": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000040"
+    },
+    "B00000000000000000000045": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000040"
+    },
+    "B00000000000000000000046": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000040"
+    },
+    "F00000000000000000000041": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenProfileSettings+EngineConfig.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000047": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000041"
+    },
+    "F00000000000000000000042": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "PacketTunnelProvider+NetworkSettings.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000048": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000042"
+    },
+    "F00000000000000000000043": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "TunnelPayloads+Engine.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000049": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000043"
+    },
+    "F00000000000000000000044": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "TunnelManager+Settings.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000050": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000044"
+    },
+    "F00000000000000000000045": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "TunnelManager+ProviderMessages.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000051": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000045"
+    },
+    "F00000000000000000000046": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "ToggleTunnelIntent.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000052": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000046"
+    },
+    "F00000000000000000000047": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenTimelineProvider.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000053": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000047"
+    },
+    "F00000000000000000000048": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "KaisenWidgetView.swift",
+      "sourceTree": "<group>"
+    },
+    "B00000000000000000000054": {
+      "isa": "PBXBuildFile",
+      "fileRef": "F00000000000000000000048"
     }
   },
   "rootObject": "A00000000000000000000001"

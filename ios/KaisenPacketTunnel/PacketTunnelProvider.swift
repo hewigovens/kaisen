@@ -2,9 +2,6 @@ import Darwin
 import Foundation
 import Network
 import NetworkExtension
-#if os(iOS)
-import UIKit
-#endif
 import os.log
 import WidgetKit
 
@@ -42,9 +39,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(error)
             return
         }
-        let networkSettings = buildNetworkSettings(settings: settings)
 
-        setTunnelNetworkSettings(networkSettings) { [weak self] error in
+        setTunnelNetworkSettings(buildNetworkSettings()) { [weak self] error in
             guard let self else { return }
             if let error {
                 self.recordFailure(error, stage: "Failed to apply tunnel network settings")
@@ -60,8 +56,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
 
             do {
-                let kaisenConfig = self.buildKaisenConfig(from: settings)
-                let engine = try KaisenEngine(config: kaisenConfig, protector: nil)
+                let engine = try KaisenEngine(config: settings.toEngineConfig(), protector: nil)
                 try engine.start(tunFd: tunFd)
                 self.engine = engine
                 KaisenConstants.saveLastError(nil)
@@ -69,6 +64,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.startEngineMonitor()
                 self.logger.info("KaisenEngine started on utun fd=\(tunFd)")
                 completionHandler(nil)
+                // NEVPNStatus only becomes .connected once the completion handler has run, so the
+                // widget must be reloaded after it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
                 }
@@ -92,6 +89,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         engine?.stop()
         engine = nil
         completionHandler()
+        // Likewise, .disconnected is only reported once the completion handler has run.
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
@@ -102,20 +100,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         guard let completionHandler else { return }
-        let cmd = String(data: messageData, encoding: .utf8)
-        switch cmd {
+        switch String(data: messageData, encoding: .utf8) {
         case "stats":
             guard let engine else {
                 completionHandler(nil)
                 return
             }
-            let s = engine.stats()
             let payload = TunnelStatsPayload(
-                bytesTx: s.bytesTx,
-                bytesRx: s.bytesRx,
-                activeTcpSessions: s.activeTcpSessions,
-                totalTcpSessions: s.totalTcpSessions,
-                dnsQueries: s.dnsQueries,
+                engine.stats(),
                 tailnetLockCommand: engine.tailnetLockCommand()
             )
             completionHandler(try? JSONEncoder().encode(payload))
@@ -124,44 +116,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(nil)
                 return
             }
-            let d = engine.trafficDetails()
-            let payload = TrafficDetailsPayload(
-                stats: TunnelStatsPayload(
-                    bytesTx: d.stats.bytesTx,
-                    bytesRx: d.stats.bytesRx,
-                    activeTcpSessions: d.stats.activeTcpSessions,
-                    totalTcpSessions: d.stats.totalTcpSessions,
-                    dnsQueries: d.stats.dnsQueries
-                ),
-                activeConnections: d.activeConnections.map {
-                    ConnectionEventPayload(
-                        timestamp: $0.timestamp,
-                        target: $0.target,
-                        route: $0.route,
-                        outbound: $0.outbound,
-                        active: $0.active
-                    )
-                },
-                recentConnections: d.recentConnections.map {
-                    ConnectionEventPayload(
-                        timestamp: $0.timestamp,
-                        target: $0.target,
-                        route: $0.route,
-                        outbound: $0.outbound,
-                        active: $0.active
-                    )
-                },
-                recentDns: d.recentDns.map {
-                    DnsQueryEventPayload(timestamp: $0.timestamp, domain: $0.domain)
-                }
-            )
+            let payload = TrafficDetailsPayload(engine.trafficDetails())
             completionHandler(try? JSONEncoder().encode(payload))
         case "logs":
-            let logs = getRecentLogs()
-            completionHandler(try? JSONEncoder().encode(logs))
+            completionHandler(try? JSONEncoder().encode(getRecentLogs()))
         case "clear_logs":
             clearRecentLogs()
-            if let url = sharedLogURL() {
+            if let url = KaisenConstants.sharedLogURL {
                 try? FileManager.default.removeItem(at: url)
             }
             completionHandler(Data())
@@ -180,14 +141,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
     }
 
-    private func sharedLogURL() -> URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
-            .appendingPathComponent("kaisen.log")
-    }
-
     private func persistLogsSnapshot(extraLine: String? = nil) {
-        guard let url = sharedLogURL() else { return }
+        guard let url = KaisenConstants.sharedLogURL else { return }
         var lines = getRecentLogs()
         if let extraLine {
             lines.append(extraLine)
@@ -196,135 +151,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func buildNetworkSettings(settings: KaisenProfileSettings) -> NEPacketTunnelNetworkSettings {
-        let tunnelSettings = NEPacketTunnelNetworkSettings(
-            tunnelRemoteAddress: KaisenConstants.localDevPeerAddress
-        )
-        tunnelSettings.mtu = 1500
-
-        let ipv4 = NEIPv4Settings(
-            addresses: [KaisenConstants.tunnelIPv4Address, KaisenConstants.localDevTunnelAddress],
-            subnetMasks: [KaisenConstants.tunnelIPv4SubnetMask, "255.255.255.0"]
-        )
-        ipv4.includedRoutes = [
-            NEIPv4Route.default(),
-            NEIPv4Route(destinationAddress: "10.7.0.0", subnetMask: "255.255.255.0"),
-            NEIPv4Route(destinationAddress: "100.64.0.0", subnetMask: "255.192.0.0"),
-        ]
-        ipv4.excludedRoutes = [
-            NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
-            NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
-            NEIPv4Route(destinationAddress: "224.0.0.0", subnetMask: "240.0.0.0"),
-        ]
-        tunnelSettings.ipv4Settings = ipv4
-
-        let ipv6 = NEIPv6Settings(addresses: ["fd00::1"], networkPrefixLengths: [64])
-        ipv6.includedRoutes = [NEIPv6Route.default()]
-        tunnelSettings.ipv6Settings = ipv6
-
-        let dns = NEDNSSettings(servers: [KaisenConstants.virtualDNSAddress])
-        dns.matchDomains = [""]
-        tunnelSettings.dnsSettings = dns
-
-        return tunnelSettings
-    }
-
-    private func buildKaisenConfig(from settings: KaisenProfileSettings) -> KaisenConfig {
-        let validProfiles = settings.proxyProfiles.filter {
-            !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        let nameByID = validProfiles.uniqueFfiNames()
-        let ffiProfiles = validProfiles.map { $0.toFfiProfile(nameByID: nameByID) }
-
-        let defaultProxyName = settings.activeProxyProfile.flatMap { nameByID[$0.id] }
-
-        var rules: [RoutingRuleConfig] = []
-        if settings.bypassCN {
-            rules.append(RoutingRuleConfig(kind: .domainSuffix, value: "cn", action: .direct, targetProxy: nil))
-            rules.append(RoutingRuleConfig(kind: .geoIp, value: "CN", action: .direct, targetProxy: nil))
-        }
-        if settings.bypassJP {
-            rules.append(RoutingRuleConfig(kind: .domainSuffix, value: "jp", action: .direct, targetProxy: nil))
-            rules.append(RoutingRuleConfig(kind: .geoIp, value: "JP", action: .direct, targetProxy: nil))
-        }
-        for rule in settings.customRules {
-            let trimmed = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let kind: RuleKind
-            switch rule.kind {
-            case .domainExact: kind = .domainExact
-            case .domainSuffix: kind = .domainSuffix
-            case .ipCidr: kind = .ipCidr
-            case .geoIp: kind = .geoIp
-            }
-            let action: RuleActionKind
-            switch rule.action {
-            case .direct: action = .direct
-            case .tailnet: action = .tailnet
-            case .proxy: action = .proxy
-            case .reject: action = .reject
-            }
-            let targetProxy = (action == .proxy) ? rule.targetProxyID.flatMap { nameByID[$0] } : nil
-            rules.append(RoutingRuleConfig(kind: kind, value: trimmed, action: action, targetProxy: targetProxy))
-        }
-
-        let forwards = settings.portForwards.map {
-            PortForward(virtualPort: $0.virtualPort, localPort: $0.localPort)
-        }
-
-        let containerURL = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)
-        let stateDir = containerURL?.path
-        let geoipPath: String? = [
-            containerURL?.appendingPathComponent("geoip.bin").path,
-            Bundle.main.path(forResource: "geoip", ofType: "bin"),
-        ].compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0) }
-
-        let authKey: String? = settings.nativeTailscale.enabled && !settings.nativeTailscale.authKey.isEmpty
-            ? settings.nativeTailscale.authKey
-            : nil
-        let tailnetProxy: ProxyProfile? = settings.nativeTailscale.proxyProfileID
-            .flatMap { id in validProfiles.first(where: { $0.id == id }) }
-            .map { $0.toFfiProfile(nameByID: nameByID) }
-
-        return KaisenConfig(
-            localDevCidr: settings.localDevCidr,
-            localDevPorts: [],
-            portForwards: forwards,
-            tailnetProxy: tailnetProxy,
-            defaultProxy: nil,
-            proxyProfiles: ffiProfiles,
-            defaultProxyName: defaultProxyName,
-            rules: rules,
-            geoipDbPath: geoipPath,
-            bypassDomains: settings.bypassDomains,
-            tailscaleAuthKey: authKey,
-            tailscaleHostname: Self.deviceTailscaleHostname(),
-            stateDir: stateDir
-        )
-    }
-
-    private static func deviceTailscaleHostname() -> String {
-        #if os(iOS)
-        let raw = UIDevice.current.model.lowercased()
-        let fallback = "ios"
-        #elseif os(macOS)
-        let raw = (Host.current().localizedName ?? "mac").lowercased()
-        let fallback = "mac"
-        #else
-        let raw = "apple"
-        let fallback = "apple"
-        #endif
-        let slug = raw
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: "-")
-        let suffix = slug.isEmpty ? fallback : String(slug.prefix(20))
-        return "kaisen-\(suffix)"
-    }
-
     private func startPathMonitor() {
         let monitor = NWPathMonitor()
+        // NWPathMonitor reports the current path as soon as it starts; that is not a change.
         var isInitial = true
         monitor.pathUpdateHandler = { [weak self] _ in
             if isInitial {
@@ -355,13 +184,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         engineMonitorTimer = timer
     }
 
-    /// Extract the underlying `utun` file descriptor from `NEPacketTunnelFlow`.
+    /// NetworkExtension has no public accessor for the utun fd the engine drives: try the private
+    /// `socket.fileDescriptor` KVC path, then probe open descriptors for a utun control socket.
     private func resolveTunnelFileDescriptor() -> Int32? {
         if let fd = packetFlow.value(forKeyPath: "socket.fileDescriptor") as? Int32, fd >= 0 {
             return fd
         }
 
-        // Fallback: scan open file descriptors using SYSPROTO_CONTROL (2) + UTUN_OPT_IFNAME (2).
         let sysprotoControl: Int32 = 2
         let utunOptIfname: Int32 = 2
         var ifname = [CChar](repeating: 0, count: Int(IFNAMSIZ))

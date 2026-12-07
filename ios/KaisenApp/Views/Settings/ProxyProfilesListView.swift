@@ -138,7 +138,7 @@ struct ProxyProfilesListView: View {
     }
 
     private func testAllProfiles() {
-        let snapshot = profiles.filter { !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let snapshot = profiles.filter(\.hasHost)
         guard !snapshot.isEmpty else { return }
         probing = true
         probeResults = [:]

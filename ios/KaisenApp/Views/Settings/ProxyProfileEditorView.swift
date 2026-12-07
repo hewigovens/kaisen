@@ -20,7 +20,7 @@ struct NewProxyProfileSheet: View {
                             onSave(draft)
                             dismiss()
                         }
-                        .disabled(draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!draft.hasHost)
                     }
                 }
         }
@@ -56,155 +56,168 @@ struct ProxyProfileFieldsForm: View {
 
     var body: some View {
         Form {
-            Section("Server") {
-                LabeledContent("Name") {
-                    TextField("", text: $profile.name, prompt: Text("Tokyo VPS"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .name)
-                        .onSubmit { focusedField = .host }
-                }
-                LabeledContent("Host") {
-                    TextField("", text: $profile.host, prompt: Text("proxy.example.com"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .kaisenNoAutocap()
-                        .autocorrectionDisabled()
-                        .kaisenURLKeyboard()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .host)
-                        .onSubmit { focusedField = .port }
-                }
-                LabeledContent("Port") {
-                    TextField("", value: $profile.port, format: .number, prompt: Text("443"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .kaisenNumberKeyboard()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .port)
-                        .onSubmit { focusedField = .sni }
-                }
-                Picker("Protocol", selection: $profile.protocolKind) {
-                    ForEach(ProxyProtocol.allCases) { proto in
-                        Text(proto.label).tag(proto)
-                    }
-                }
-                .onChange(of: profile.protocolKind) { _, newValue in
-                    if newValue != .http2 {
-                        profile.dialerProxyID = nil
-                    }
-                }
-                LabeledContent("SNI") {
-                    TextField("", text: $profile.sni, prompt: Text("Optional"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .kaisenNoAutocap()
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .sni)
-                        .onSubmit { focusedField = .dohURL }
-                }
-                LabeledContent("DoH URL") {
-                    TextField("", text: $profile.dohURL, prompt: Text("https://.../dns-query"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .kaisenNoAutocap()
-                        .autocorrectionDisabled()
-                        .kaisenURLKeyboard()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .dohURL)
-                        .onSubmit { focusedField = .username }
-                }
+            serverSection
+            authenticationSection
+            if profile.protocolKind == .http2 && !relayCandidates.isEmpty {
+                chainingSection
             }
+            validationSection
+        }
+        .formStyle(.grouped)
+    }
 
-            Section("Authentication") {
-                LabeledContent("Username") {
-                    TextField("", text: $profile.username, prompt: Text("Optional"))
-                        .labelsHidden()
-                        .lineLimit(1)
-                        .multilineTextAlignment(.trailing)
-                        .textContentType(.username)
-                        .kaisenNoAutocap()
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .username)
-                        .onSubmit { focusedField = .password }
-                }
-                HStack(spacing: 8) {
-                    Text("Password")
-                        .layoutPriority(1)
-                    Group {
-                        if showPassword {
-                            TextField("", text: $profile.password, prompt: Text("Optional"))
-                                .labelsHidden()
-                        } else {
-                            SecureField("", text: $profile.password, prompt: Text("Optional"))
-                                .labelsHidden()
-                        }
-                    }
+    private var serverSection: some View {
+        Section("Server") {
+            LabeledContent("Name") {
+                TextField("", text: $profile.name, prompt: Text("Tokyo VPS"))
+                    .labelsHidden()
                     .lineLimit(1)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                     .multilineTextAlignment(.trailing)
-                    .textContentType(.password)
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .name)
+                    .onSubmit { focusedField = .host }
+            }
+            LabeledContent("Host") {
+                TextField("", text: $profile.host, prompt: Text("proxy.example.com"))
+                    .labelsHidden()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
                     .kaisenNoAutocap()
                     .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .password)
-                    .onSubmit { focusedField = nil }
-
-                    Button {
-                        showPassword.toggle()
-                    } label: {
-                        Image(systemName: showPassword ? "eye.slash" : "eye")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
+                    .kaisenURLKeyboard()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .host)
+                    .onSubmit { focusedField = .port }
+            }
+            LabeledContent("Port") {
+                TextField("", value: $profile.port, format: .number, prompt: Text("443"))
+                    .labelsHidden()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .kaisenNumberKeyboard()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .port)
+                    .onSubmit { focusedField = .sni }
+            }
+            Picker("Protocol", selection: $profile.protocolKind) {
+                ForEach(ProxyProtocol.allCases) { proto in
+                    Text(proto.label).tag(proto)
                 }
             }
-
-            if profile.protocolKind == .http2 && !relayCandidates.isEmpty {
-                Section("Chaining") {
-                    Picker("Relay Proxy", selection: $profile.dialerProxyID) {
-                        Text("Direct").tag(UUID?.none)
-                        ForEach(relayCandidates) { candidate in
-                            Text(candidate.displayName).tag(Optional(candidate.id))
-                        }
-                    }
+            .onChange(of: profile.protocolKind) { _, newValue in
+                if newValue != .http2 {
+                    profile.dialerProxyID = nil
                 }
             }
+            LabeledContent("SNI") {
+                TextField("", text: $profile.sni, prompt: Text("Optional"))
+                    .labelsHidden()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .kaisenNoAutocap()
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .sni)
+                    .onSubmit { focusedField = .dohURL }
+            }
+            LabeledContent("DoH URL") {
+                TextField("", text: $profile.dohURL, prompt: Text("https://.../dns-query"))
+                    .labelsHidden()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .kaisenNoAutocap()
+                    .autocorrectionDisabled()
+                    .kaisenURLKeyboard()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .dohURL)
+                    .onSubmit { focusedField = .username }
+            }
+        }
+    }
 
-            Section {
+    private var authenticationSection: some View {
+        Section("Authentication") {
+            LabeledContent("Username") {
+                TextField("", text: $profile.username, prompt: Text("Optional"))
+                    .labelsHidden()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .textContentType(.username)
+                    .kaisenNoAutocap()
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .username)
+                    .onSubmit { focusedField = .password }
+            }
+            HStack(spacing: 8) {
+                Text("Password")
+                    .layoutPriority(1)
+                Group {
+                    if showPassword {
+                        TextField("", text: $profile.password, prompt: Text("Optional"))
+                            .labelsHidden()
+                    } else {
+                        SecureField("", text: $profile.password, prompt: Text("Optional"))
+                            .labelsHidden()
+                    }
+                }
+                .lineLimit(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                .multilineTextAlignment(.trailing)
+                .textContentType(.password)
+                .kaisenNoAutocap()
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .focused($focusedField, equals: .password)
+                .onSubmit { focusedField = nil }
+
                 Button {
-                    runValidation()
+                    showPassword.toggle()
                 } label: {
-                    HStack {
-                        Text(validating ? "Validating..." : "Validate Proxy")
-                        Spacer()
-                        if validating {
-                            ProgressView()
-                        } else if let res = validationResult {
-                            Image(systemName: res.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(res.ok ? .green : .red)
-                        }
-                    }
+                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(validating || profile.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.plain)
+                .accessibilityLabel(showPassword ? "Hide Password" : "Show Password")
+            }
+        }
+    }
 
-                if let res = validationResult {
-                    Text(res.message)
-                        .font(.footnote)
-                        .foregroundStyle(res.ok ? .green : .red)
+    private var chainingSection: some View {
+        Section("Chaining") {
+            Picker("Relay Proxy", selection: $profile.dialerProxyID) {
+                Text("Direct").tag(UUID?.none)
+                ForEach(relayCandidates) { candidate in
+                    Text(candidate.displayName).tag(Optional(candidate.id))
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private var validationSection: some View {
+        Section {
+            Button {
+                runValidation()
+            } label: {
+                HStack {
+                    Text(validating ? "Validating..." : "Validate Proxy")
+                    Spacer()
+                    if validating {
+                        ProgressView()
+                    } else if let res = validationResult {
+                        Image(systemName: res.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(res.ok ? .green : .red)
+                    }
+                }
+            }
+            .disabled(validating || !profile.hasHost)
+
+            if let res = validationResult {
+                Text(res.message)
+                    .font(.footnote)
+                    .foregroundStyle(res.ok ? .green : .red)
+            }
+        }
     }
 
     private func runValidation() {
@@ -215,9 +228,7 @@ struct ProxyProfileFieldsForm: View {
         let current = profile
         let others = allProfiles
         Task.detached(priority: .userInitiated) {
-            let validOthers = others.filter {
-                !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
+            let validOthers = others.filter(\.hasHost)
             var allForNaming = validOthers
             if !allForNaming.contains(where: { $0.id == current.id }) {
                 allForNaming.append(current)

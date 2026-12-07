@@ -19,10 +19,12 @@ final class TunnelManager {
     @ObservationIgnored private var statusObserver: NSObjectProtocol?
     @ObservationIgnored private var configObserver: NSObjectProtocol?
     @ObservationIgnored private var statsTimer: Timer?
-    @ObservationIgnored private var cloudSync: CloudSyncManager?
-    @ObservationIgnored private var lastAppliedRemoteSettings: KaisenProfileSettings?
-    @ObservationIgnored private var lastSavedSettings: KaisenProfileSettings = .default
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+
+    // Sync bookkeeping; not private only because TunnelManager+Settings.swift owns its logic.
+    @ObservationIgnored private(set) var cloudSync: CloudSyncManager?
+    @ObservationIgnored var lastAppliedRemoteSettings: KaisenProfileSettings?
+    @ObservationIgnored var lastSavedSettings: KaisenProfileSettings = .default
 
     init() {
         statusObserver = NotificationCenter.default.addObserver(
@@ -77,7 +79,11 @@ final class TunnelManager {
     }
 
     var isConnectedOrConnecting: Bool {
-        status == .connected || status == .connecting || status == .reasserting
+        status.isActive
+    }
+
+    var providerSession: NETunnelProviderSession? {
+        manager?.connection as? NETunnelProviderSession
     }
 
     var hasPendingSettingsChanges: Bool {
@@ -131,76 +137,6 @@ final class TunnelManager {
         }
     }
 
-    func saveSettings() {
-        let prevRemote = lastAppliedRemoteSettings
-        lastAppliedRemoteSettings = nil
-        if prevRemote == settings {
-            return
-        }
-        if iCloudSyncEnabled {
-            // Delete from iCloud Keychain only when a previously non-empty secret was cleared by the user.
-            if !lastSavedSettings.nativeTailscale.authKey.isEmpty && settings.nativeTailscale.authKey.isEmpty {
-                KaisenProfileSettings.deleteCloudTailscaleAuthKey()
-            }
-            let prevPasswords = Dictionary(
-                lastSavedSettings.proxyProfiles.map { ($0.id, $0.password) },
-                uniquingKeysWith: { a, _ in a }
-            )
-            for profile in settings.proxyProfiles {
-                if let prev = prevPasswords[profile.id], !prev.isEmpty, profile.password.isEmpty {
-                    KaisenProfileSettings.deleteKeychainSecret(forProfileID: profile.id, deleteFromiCloud: true)
-                }
-            }
-        }
-        settings.save(syncSecretsToiCloud: false)
-        lastSavedSettings = settings
-        if let syncedAt = cloudSync?.push(settings) {
-            lastCloudSync = syncedAt
-        }
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
-    }
-
-    func setiCloudSyncEnabled(_ enabled: Bool) {
-        iCloudSyncEnabled = enabled
-        cloudSync?.isEnabled = enabled
-        if enabled {
-            syncWithiCloudNow()
-        } else {
-            cloudSync?.clearCloudData(for: settings)
-        }
-    }
-
-    func syncWithiCloudNow() {
-        guard let cloudSync else { return }
-        let (pulled, syncedAt) = cloudSync.syncNow(currentSettings: settings)
-        if let pulled, let syncedAt {
-            applyRemoteSettings(pulled, syncedAt: syncedAt)
-        } else if let syncedAt {
-            lastCloudSync = syncedAt
-        }
-    }
-
-    private func applyRemoteSettings(_ remote: KaisenProfileSettings, syncedAt: Date) {
-        lastAppliedRemoteSettings = remote
-        lastSavedSettings = remote
-        settings = remote
-        lastCloudSync = syncedAt
-        WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
-    }
-
-    func deleteProxyProfiles(ids: Set<UUID>) {
-        let wasSelected = settings.removeProxyProfiles(ids: ids)
-        for id in ids {
-            KaisenProfileSettings.deleteKeychainSecret(
-                forProfileID: id,
-                deleteFromiCloud: iCloudSyncEnabled
-            )
-        }
-        if wasSelected {
-            selectProxyProfile(settings.proxyProfiles.first?.id)
-        }
-    }
-
     func toggleConnection() async {
         if isConnectedOrConnecting {
             await disconnect()
@@ -231,7 +167,8 @@ final class TunnelManager {
         }
     }
 
-    /// Switch active HTTP proxy profile and reconnect if the tunnel is active.
+    /// Switches the active proxy profile and reconnects when the tunnel is up. A reconnect in
+    /// flight counts as up, since its status passes through `.disconnected`.
     func selectProxyProfile(_ id: UUID?) {
         guard settings.selectedProxyProfileID != id else { return }
         let wasActive = isConnectedOrConnecting || reconnectTask != nil
@@ -295,88 +232,6 @@ final class TunnelManager {
         }
     }
 
-    func fetchTrafficDetails() async -> TrafficDetailsPayload {
-        guard let session = manager?.connection as? NETunnelProviderSession,
-              isConnectedOrConnecting,
-              let msg = "traffic".data(using: .utf8)
-        else { return .empty }
-
-        return await withCheckedContinuation { continuation in
-            do {
-                try session.sendProviderMessage(msg) { data in
-                    if let data,
-                       let decoded = try? JSONDecoder().decode(TrafficDetailsPayload.self, from: data)
-                    {
-                        continuation.resume(returning: decoded)
-                    } else {
-                        continuation.resume(returning: .empty)
-                    }
-                }
-            } catch {
-                continuation.resume(returning: .empty)
-            }
-        }
-    }
-
-    func fetchLogs() async -> [String] {
-        if let session = manager?.connection as? NETunnelProviderSession,
-           isConnectedOrConnecting,
-           let msg = "logs".data(using: .utf8)
-        {
-            let live: [String]? = await withCheckedContinuation { continuation in
-                do {
-                    try session.sendProviderMessage(msg) { data in
-                        if let data,
-                           let decoded = try? JSONDecoder().decode([String].self, from: data)
-                        {
-                            continuation.resume(returning: decoded)
-                        } else {
-                            continuation.resume(returning: nil)
-                        }
-                    }
-                } catch {
-                    continuation.resume(returning: nil)
-                }
-            }
-            if let live, !live.isEmpty {
-                return live
-            }
-        }
-
-        if let url = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
-            .appendingPathComponent("kaisen.log"),
-           let text = try? String(contentsOf: url, encoding: .utf8)
-        {
-            return text.split(separator: "\n").map(String.init)
-        }
-
-        return []
-    }
-
-    func clearLogs() async {
-        if let session = manager?.connection as? NETunnelProviderSession,
-           isConnectedOrConnecting,
-           let msg = "clear_logs".data(using: .utf8)
-        {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                do {
-                    try session.sendProviderMessage(msg) { _ in
-                        continuation.resume()
-                    }
-                } catch {
-                    continuation.resume()
-                }
-            }
-        }
-        if let url = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: KaisenConstants.appGroupID)?
-            .appendingPathComponent("kaisen.log")
-        {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
     private func updateStatsPolling() {
         statsTimer?.invalidate()
         statsTimer = nil
@@ -385,21 +240,6 @@ final class TunnelManager {
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.requestStats()
-            }
-        }
-    }
-
-    private func requestStats() {
-        guard let session = manager?.connection as? NETunnelProviderSession,
-              let msg = "stats".data(using: .utf8)
-        else { return }
-
-        try? session.sendProviderMessage(msg) { [weak self] responseData in
-            guard let responseData,
-                  let decoded = try? JSONDecoder().decode(TunnelStatsPayload.self, from: responseData)
-            else { return }
-            Task { @MainActor [weak self] in
-                self?.stats = decoded
             }
         }
     }

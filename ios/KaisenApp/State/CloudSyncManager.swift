@@ -60,7 +60,8 @@ final class CloudSyncManager {
         set { localDefaults.set(newValue, forKey: KaisenConstants.settingsUpdatedAtKey) }
     }
 
-    /// Push local settings to iCloud KVS + iCloud Keychain.
+    /// Pushes settings to iCloud KVS and their secrets to iCloud Keychain. The local edit time is
+    /// stamped even while sync is off, so last-write-wins still holds once it is turned on.
     @discardableResult
     func push(_ settings: KaisenProfileSettings) -> Date? {
         let now = Date()
@@ -80,7 +81,8 @@ final class CloudSyncManager {
         return nil
     }
 
-    /// Pull remote iCloud settings if they are newer than our local copy.
+    /// Returns the remote settings when they are newer than the local copy, after re-attaching
+    /// their secrets and saving them locally.
     func pullIfNewer() -> (KaisenProfileSettings, Date)? {
         guard isEnabled,
               let data = kvs.data(forKey: KaisenConstants.iCloudSettingsKey),

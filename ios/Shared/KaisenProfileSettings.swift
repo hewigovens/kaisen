@@ -113,22 +113,9 @@ struct StoredProxyProfile: Codable, Equatable, Identifiable {
         host.isEmpty ? "Not configured" : "\(host):\(port)"
     }
 
-    #if !KAISEN_WIDGET
-    func toFfiProfile(nameByID: [UUID: String]) -> ProxyProfile {
-        let trimmedDoh = dohURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ProxyProfile(
-            name: nameByID[id]!,
-            host: host.trimmingCharacters(in: .whitespacesAndNewlines),
-            port: port,
-            protocol: protocolKind,
-            sni: sni.isEmpty ? nil : sni,
-            username: username.isEmpty ? nil : username,
-            password: password.isEmpty ? nil : password,
-            dialerProxy: protocolKind == .http2 ? dialerProxyID.flatMap { nameByID[$0] } : nil,
-            dohUrl: trimmedDoh.isEmpty ? nil : trimmedDoh
-        )
+    var hasHost: Bool {
+        !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    #endif
 
     static func empty() -> StoredProxyProfile {
         StoredProxyProfile(
@@ -246,11 +233,6 @@ struct KaisenProfileSettings: Codable, Equatable {
     var connectOnDemand: Bool
     var trustedSSIDs: [String]
 
-    private static let tailscaleAuthKeyAccount = "tailscale.authKey"
-    private static func proxyPasswordAccount(id: UUID) -> String {
-        "proxy.password.\(id.uuidString)"
-    }
-
     init(
         localDevCidr: String,
         portForwards: [StoredPortForward],
@@ -294,9 +276,7 @@ struct KaisenProfileSettings: Codable, Equatable {
 
     var activeProxyProfile: StoredProxyProfile? {
         guard let id = selectedProxyProfileID else { return nil }
-        return proxyProfiles.first(where: {
-            $0.id == id && !$0.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        })
+        return proxyProfiles.first { $0.id == id && $0.hasHost }
     }
 
     var proxySummaryText: String {
@@ -321,6 +301,7 @@ struct KaisenProfileSettings: Codable, Equatable {
         return ssids.isEmpty ? "On" : "On · \(ssids.count) Wi-Fi"
     }
 
+    /// Returns whether the selected profile was among those removed.
     @discardableResult
     mutating func removeProxyProfiles(ids: Set<UUID>) -> Bool {
         let wasSelected = selectedProxyProfileID.map { ids.contains($0) } ?? false
@@ -344,128 +325,4 @@ struct KaisenProfileSettings: Codable, Equatable {
         bypassJP: false,
         customRules: []
     )
-
-    static func load() -> KaisenProfileSettings {
-        let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
-        guard let data = defaults.data(forKey: KaisenConstants.settingsKey),
-              var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data)
-        else {
-            return .default
-        }
-        let syncEnabled = defaults.bool(forKey: KaisenConstants.iCloudSyncEnabledKey)
-        try? decoded.hydrateSecretsFromKeychain(scope: syncEnabled ? .localThenCloud : .localOnly)
-        return decoded
-    }
-
-    func save(syncSecretsToiCloud: Bool = false) {
-        persistSecretsToKeychain(syncToiCloud: syncSecretsToiCloud)
-        let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
-        if let data = try? JSONEncoder().encode(redactedForStorage()) {
-            defaults.set(data, forKey: KaisenConstants.settingsKey)
-        }
-    }
-
-    func toProviderConfiguration() -> [String: Any] {
-        persistSecretsToKeychain(syncToiCloud: false)
-        guard let data = try? JSONEncoder().encode(redactedForStorage()) else {
-            return [:]
-        }
-        return [KaisenConstants.settingsKey: data]
-    }
-
-    static func fromProviderConfiguration(_ config: [String: Any]?) throws -> KaisenProfileSettings {
-        // Prefer the App Group UserDefaults copy so On Demand restarts pick up edits
-        // made since the last manual connect; fall back to providerConfiguration.
-        let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
-        let candidates = [
-            defaults.data(forKey: KaisenConstants.settingsKey),
-            config?[KaisenConstants.settingsKey] as? Data,
-        ]
-        for case let data? in candidates {
-            if var decoded = try? JSONDecoder().decode(KaisenProfileSettings.self, from: data) {
-                try decoded.hydrateSecretsFromKeychain(scope: .localOnly)
-                return decoded
-            }
-        }
-        return .default
-    }
-
-    func persistSecretsToKeychain(syncToiCloud: Bool = false) {
-        KaisenKeychain.save(
-            nativeTailscale.authKey,
-            account: Self.tailscaleAuthKeyAccount,
-            syncToiCloud: syncToiCloud
-        )
-        for profile in proxyProfiles {
-            KaisenKeychain.save(
-                profile.password,
-                account: Self.proxyPasswordAccount(id: profile.id),
-                syncToiCloud: syncToiCloud
-            )
-        }
-    }
-
-    static func deleteKeychainSecret(forProfileID id: UUID, deleteFromiCloud: Bool = false) {
-        KaisenKeychain.delete(
-            account: proxyPasswordAccount(id: id),
-            deleteFromiCloud: deleteFromiCloud
-        )
-    }
-
-    static func deleteCloudTailscaleAuthKey() {
-        KaisenKeychain.deleteFromiCloudOnly(account: tailscaleAuthKeyAccount)
-    }
-
-    func deleteCloudSecrets() {
-        KaisenKeychain.deleteFromiCloudOnly(account: Self.tailscaleAuthKeyAccount)
-        for profile in proxyProfiles {
-            KaisenKeychain.deleteFromiCloudOnly(account: Self.proxyPasswordAccount(id: profile.id))
-        }
-    }
-
-    mutating func hydrateSecretsFromKeychain(scope: KaisenKeychain.Scope = .localThenCloud) throws {
-        if nativeTailscale.authKey.isEmpty,
-           let savedKey = try KaisenKeychain.load(account: Self.tailscaleAuthKeyAccount, scope: scope)
-        {
-            nativeTailscale.authKey = savedKey
-        }
-        for idx in proxyProfiles.indices where proxyProfiles[idx].password.isEmpty {
-            let account = Self.proxyPasswordAccount(id: proxyProfiles[idx].id)
-            if let savedPass = try KaisenKeychain.load(account: account, scope: scope) {
-                proxyProfiles[idx].password = savedPass
-            }
-        }
-    }
-
-    func redactedForStorage() -> KaisenProfileSettings {
-        var copy = self
-        copy.nativeTailscale.authKey = ""
-        for idx in copy.proxyProfiles.indices {
-            copy.proxyProfiles[idx].password = ""
-        }
-        return copy
-    }
 }
-
-#if !KAISEN_WIDGET
-extension Array where Element == StoredProxyProfile {
-    /// Builds deterministic, collision-free FFI profile names so duplicate display names
-    /// (e.g. two blank-named profiles for the same host) never fail core config validation.
-    func uniqueFfiNames() -> [UUID: String] {
-        var result: [UUID: String] = [:]
-        var used: Set<String> = []
-        for profile in self {
-            let base = profile.displayName
-            var candidate = base
-            var suffix = 2
-            while used.contains(candidate) {
-                candidate = "\(base) (\(suffix))"
-                suffix += 1
-            }
-            used.insert(candidate)
-            result[profile.id] = candidate
-        }
-        return result
-    }
-}
-#endif

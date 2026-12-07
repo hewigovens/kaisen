@@ -2,6 +2,12 @@ import Foundation
 import NetworkExtension
 import WidgetKit
 
+extension NEVPNStatus {
+    var isActive: Bool {
+        self == .connected || self == .connecting || self == .reasserting
+    }
+}
+
 enum TunnelControlError: LocalizedError {
     case notConfigured
 
@@ -13,7 +19,7 @@ enum TunnelControlError: LocalizedError {
     }
 }
 
-/// Shared VPN lifecycle & error persistence helpers used by both KaisenApp and KaisenWidget.
+/// VPN profile lookup and start/stop shared by KaisenApp and KaisenWidget.
 enum TunnelControl {
     static func loadManager() async throws -> NETunnelProviderManager? {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
@@ -62,6 +68,7 @@ enum TunnelControl {
         manager.isOnDemandEnabled = settings.connectOnDemand
 
         try await manager.saveToPreferences()
+        // startVPNTunnel fails on a freshly saved manager until it is reloaded from preferences.
         try await manager.loadFromPreferences()
         try manager.connection.startVPNTunnel()
         KaisenConstants.saveLastError(nil)
@@ -76,6 +83,7 @@ enum TunnelControl {
             KaisenConstants.saveLastError(saveError?.localizedDescription)
             WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
         }
+        // With On Demand still armed the system would restart the tunnel right after a manual stop.
         if manager.isOnDemandEnabled {
             manager.isOnDemandEnabled = false
             do {

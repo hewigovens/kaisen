@@ -28,100 +28,27 @@ struct ContentView: View {
         Group {
             #if os(macOS)
             NavigationSplitView {
-            List(selection: $selection) {
-                Section("Overview") {
-                    HStack(spacing: 8) {
-                        sidebarIcon("network.badge.shield.half.filled", color: .blue)
-                        Text("Tunnel")
-                        Spacer()
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 8, height: 8)
+                sidebar
+            } detail: {
+                detailColumn
+            }
+            .toggleStyle(.switch)
+            .background(MacWindowPolishView())
+            #else
+            TabView(selection: $selectedTab) {
+                TunnelDashboardView(manager: manager)
+                    .tabItem {
+                        Label("Tunnel", systemImage: "network.badge.shield.half.filled")
                     }
-                    .tag(MacSidebarItem.tunnel)
+                    .tag(0)
 
-                    sidebarRow("On Demand", icon: "bolt.shield", color: .mint)
-                        .tag(MacSidebarItem.onDemand)
-                    sidebarRow("iCloud Sync", icon: "icloud", color: .cyan)
-                        .tag(MacSidebarItem.cloudSync)
-                }
-
-                Section("Routing") {
-                    sidebarRow("HTTP Proxy", icon: "globe", color: .blue)
-                        .tag(MacSidebarItem.proxy)
-                    sidebarRow("Routing Rules", icon: "list.bullet.rectangle", color: .teal)
-                        .tag(MacSidebarItem.rules)
-                    sidebarRow("Tailscale", icon: "point.3.connected.trianglepath.dotted", color: .indigo)
-                        .tag(MacSidebarItem.tailscale)
-                    sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
-                        .tag(MacSidebarItem.localhost)
-                    sidebarRow("Bypass Domains", icon: "arrow.triangle.branch", color: .green)
-                        .tag(MacSidebarItem.bypassDomains)
-                }
-
-                Section("Diagnostics") {
-                    sidebarRow("Traffic Details", icon: "waveform.path.ecg", color: .purple)
-                        .tag(MacSidebarItem.traffic)
-                    sidebarRow("Debug Logs", icon: "terminal", color: .gray)
-                        .tag(MacSidebarItem.logs)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 260)
-            .toolbar(removing: .sidebarToggle)
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Text("Kaisen 回線")
-                        .font(.caption.weight(.medium))
-                    Spacer()
-                    Text(appVersion)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-        } detail: {
-            VStack(spacing: 0) {
-                detailView
-            }
-            .frame(minWidth: 500, minHeight: 420)
-            .toolbar {
-                // Keep a non-empty NSToolbar on every tab so macOS uses the same unified
-                // titlebar height and title font size, without drawing a Liquid Glass pill.
-                if #available(macOS 26.0, *) {
-                    ToolbarItem(placement: .automatic) {
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .accessibilityHidden(true)
+                SettingsTabView(manager: manager, settings: $manager.settings)
+                    .tabItem {
+                        Label("Settings", systemImage: "gear")
                     }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .automatic) {
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .accessibilityHidden(true)
-                    }
-                }
+                    .tag(1)
             }
-        }
-        .toggleStyle(.switch)
-        .background(MacWindowPolishView())
-        #else
-        TabView(selection: $selectedTab) {
-            TunnelDashboardView(manager: manager)
-                .tabItem {
-                    Label("Tunnel", systemImage: "network.badge.shield.half.filled")
-                }
-                .tag(0)
-
-            SettingsTabView(manager: manager, settings: $manager.settings)
-                .tabItem {
-                    Label("Settings", systemImage: "gear")
-                }
-                .tag(1)
-        }
-        #endif
+            #endif
         }
         .onChange(of: manager.settings) { _, _ in
             manager.saveSettings()
@@ -135,6 +62,87 @@ struct ContentView: View {
     }
 
     #if os(macOS)
+    private var sidebar: some View {
+        List(selection: $selection) {
+            Section("Overview") {
+                HStack(spacing: 8) {
+                    sidebarIcon("network.badge.shield.half.filled", color: .blue)
+                    Text("Tunnel")
+                    Spacer()
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 8, height: 8)
+                }
+                .tag(MacSidebarItem.tunnel)
+
+                sidebarRow("On Demand", icon: "bolt.shield", color: .mint)
+                    .tag(MacSidebarItem.onDemand)
+                sidebarRow("iCloud Sync", icon: "icloud", color: .cyan)
+                    .tag(MacSidebarItem.cloudSync)
+            }
+
+            Section("Routing") {
+                sidebarRow("HTTP Proxy", icon: "globe", color: .blue)
+                    .tag(MacSidebarItem.proxy)
+                sidebarRow("Routing Rules", icon: "list.bullet.rectangle", color: .teal)
+                    .tag(MacSidebarItem.rules)
+                sidebarRow("Tailscale", icon: "point.3.connected.trianglepath.dotted", color: .indigo)
+                    .tag(MacSidebarItem.tailscale)
+                sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
+                    .tag(MacSidebarItem.localhost)
+                sidebarRow("Bypass Domains", icon: "arrow.triangle.branch", color: .green)
+                    .tag(MacSidebarItem.bypassDomains)
+            }
+
+            Section("Diagnostics") {
+                sidebarRow("Traffic Details", icon: "waveform.path.ecg", color: .purple)
+                    .tag(MacSidebarItem.traffic)
+                sidebarRow("Debug Logs", icon: "terminal", color: .gray)
+                    .tag(MacSidebarItem.logs)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 260)
+        .toolbar(removing: .sidebarToggle)
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Text("Kaisen 回線")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Text(appVersion)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private var detailColumn: some View {
+        VStack(spacing: 0) {
+            detailView
+        }
+        .frame(minWidth: 500, minHeight: 420)
+        .toolbar {
+            // Keep a non-empty NSToolbar on every tab so macOS uses the same unified
+            // titlebar height and title font size, without drawing a Liquid Glass pill.
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .automatic) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .automatic) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
     private func sidebarIcon(_ systemName: String, color: Color) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
