@@ -10,33 +10,13 @@ extension TunnelManager {
         if prevRemote == settings {
             return
         }
-        if iCloudSyncEnabled {
-            deleteClearedSecretsFromiCloud()
-        }
+        settings.recordClearedSecrets(since: lastSavedSettings)
         settings.save(syncSecretsToiCloud: false)
         lastSavedSettings = settings
         if let syncedAt = cloudSync?.push(settings) {
             lastCloudSync = syncedAt
         }
         WidgetCenter.shared.reloadTimelines(ofKind: KaisenConstants.widgetKind)
-    }
-
-    /// Saving an empty secret only removes the local Keychain item, so its iCloud copy would
-    /// hydrate it again on the next load. Delete that copy, but only for secrets that were
-    /// non-empty at the last save: an empty value may also be one that was never hydrated.
-    private func deleteClearedSecretsFromiCloud() {
-        if !lastSavedSettings.nativeTailscale.authKey.isEmpty && settings.nativeTailscale.authKey.isEmpty {
-            KaisenProfileSettings.deleteCloudTailscaleAuthKey()
-        }
-        let prevPasswords = Dictionary(
-            lastSavedSettings.proxyProfiles.map { ($0.id, $0.password) },
-            uniquingKeysWith: { a, _ in a }
-        )
-        for profile in settings.proxyProfiles {
-            if let prev = prevPasswords[profile.id], !prev.isEmpty, profile.password.isEmpty {
-                KaisenProfileSettings.deleteKeychainSecret(forProfileID: profile.id, deleteFromiCloud: true)
-            }
-        }
     }
 
     func setiCloudSyncEnabled(_ enabled: Bool) {

@@ -80,14 +80,16 @@ extension KaisenProfileSettings {
     }
 
     mutating func hydrateSecretsFromKeychain(scope: KaisenKeychain.Scope = .localThenCloud) throws {
-        if nativeTailscale.authKey.isEmpty,
-           let savedKey = try KaisenKeychain.load(account: Self.tailscaleAuthKeyAccount, scope: scope)
-        {
+        // iCloud Keychain can still hold a cleared secret for a while after the marker arrives.
+        let cleared = Self.clearedSecretAccounts
+        func saved(_ account: String) throws -> String? {
+            cleared.contains(account) ? nil : try KaisenKeychain.load(account: account, scope: scope)
+        }
+        if nativeTailscale.authKey.isEmpty, let savedKey = try saved(Self.tailscaleAuthKeyAccount) {
             nativeTailscale.authKey = savedKey
         }
         for idx in proxyProfiles.indices where proxyProfiles[idx].password.isEmpty {
-            let account = Self.proxyPasswordAccount(id: proxyProfiles[idx].id)
-            if let savedPass = try KaisenKeychain.load(account: account, scope: scope) {
+            if let savedPass = try saved(Self.proxyPasswordAccount(id: proxyProfiles[idx].id)) {
                 proxyProfiles[idx].password = savedPass
             }
         }
@@ -100,14 +102,69 @@ extension KaisenProfileSettings {
         )
     }
 
-    static func deleteCloudTailscaleAuthKey() {
-        KaisenKeychain.deleteFromiCloudOnly(account: tailscaleAuthKeyAccount)
-    }
-
     func deleteCloudSecrets() {
         KaisenKeychain.deleteFromiCloudOnly(account: Self.tailscaleAuthKeyAccount)
         for profile in proxyProfiles {
             KaisenKeychain.deleteFromiCloudOnly(account: Self.proxyPasswordAccount(id: profile.id))
         }
+    }
+}
+
+// A secret emptied on one device has to stay empty on the others, which still hold a local
+// copy and would upload it again on their next push. Each device therefore remembers the
+// Keychain accounts of emptied secrets, and the synced envelope carries them to the rest.
+extension KaisenProfileSettings {
+    static var clearedSecretAccounts: Set<String> {
+        get {
+            let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
+            return Set(defaults.stringArray(forKey: KaisenConstants.clearedSecretsKey) ?? [])
+        }
+        set {
+            let defaults = UserDefaults(suiteName: KaisenConstants.appGroupID) ?? .standard
+            defaults.set(newValue.sorted(), forKey: KaisenConstants.clearedSecretsKey)
+        }
+    }
+
+    /// The markers once these settings replace `previous`: secrets that edit emptied are added,
+    /// and secrets that are set again or whose profile is gone are dropped. Only a secret that
+    /// was set before counts as emptied, because an empty one may just never have been hydrated.
+    func clearedSecretAccounts(updating markers: Set<String>, since previous: KaisenProfileSettings) -> Set<String> {
+        let previousSecrets = previous.secretsByAccount
+        let cleared = secretsByAccount.filter { account, secret in
+            secret.isEmpty && (markers.contains(account) || previousSecrets[account]?.isEmpty == false)
+        }
+        return Set(cleared.keys)
+    }
+
+    func recordClearedSecrets(since previous: KaisenProfileSettings) {
+        let markers = Self.clearedSecretAccounts
+        let updated = clearedSecretAccounts(updating: markers, since: previous)
+        if updated != markers {
+            Self.clearedSecretAccounts = updated
+        }
+    }
+
+    /// Takes over the markers of a newer synced copy and deletes the local secrets they name.
+    /// The iCloud copies are left to the device that cleared them: one found here may already
+    /// be a newer value whose envelope has not arrived yet.
+    static func adoptClearedSecretAccounts(_ accounts: Set<String>) {
+        for account in accounts {
+            KaisenKeychain.delete(account: account)
+        }
+        clearedSecretAccounts = accounts
+    }
+
+    static func deleteClearedSecretsFromiCloud() {
+        for account in clearedSecretAccounts {
+            KaisenKeychain.deleteFromiCloudOnly(account: account)
+        }
+    }
+
+    private var secretsByAccount: [String: String] {
+        var secrets = [Self.tailscaleAuthKeyAccount: nativeTailscale.authKey]
+        for profile in proxyProfiles {
+            secrets[Self.proxyPasswordAccount(id: profile.id)] = profile.password
+        }
+        return secrets
     }
 }

@@ -5,6 +5,8 @@ import Foundation
 private struct SyncedSettingsEnvelope: Codable {
     let updatedAt: TimeInterval
     let settings: KaisenProfileSettings
+    /// Keychain accounts of secrets emptied on purpose. Missing in envelopes from older builds.
+    var clearedSecrets: [String]?
 }
 
 @MainActor
@@ -69,9 +71,11 @@ final class CloudSyncManager {
         guard isEnabled else { return nil }
 
         settings.persistSecretsToKeychain(syncToiCloud: true)
+        KaisenProfileSettings.deleteClearedSecretsFromiCloud()
         let envelope = SyncedSettingsEnvelope(
             updatedAt: now.timeIntervalSince1970,
-            settings: settings.redactedForStorage()
+            settings: settings.redactedForStorage(),
+            clearedSecrets: KaisenProfileSettings.clearedSecretAccounts.sorted()
         )
         if let data = try? JSONEncoder().encode(envelope) {
             kvs.set(data, forKey: KaisenConstants.iCloudSettingsKey)
@@ -90,6 +94,7 @@ final class CloudSyncManager {
               envelope.updatedAt > localUpdatedAt
         else { return nil }
 
+        KaisenProfileSettings.adoptClearedSecretAccounts(Set(envelope.clearedSecrets ?? []))
         var merged = envelope.settings
         try? merged.hydrateSecretsFromKeychain(scope: .cloudThenLocal)
         merged.save(syncSecretsToiCloud: false)

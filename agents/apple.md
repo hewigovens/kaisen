@@ -20,7 +20,7 @@
 ## Features & Invariants
 
 - **On Demand:** Synced via `NEVPNManager.isOnDemandEnabled` + trusted Wi-Fi SSID disconnect rules.
-- **iCloud Config Sync:** Mirrors non-secret settings via `NSUbiquitousKeyValueStore` and secrets (proxy passwords, Tailscale auth key) via iCloud Keychain (`kSecAttrSynchronizable`).
+- **iCloud Config Sync:** Mirrors non-secret settings via `NSUbiquitousKeyValueStore` and secrets (proxy passwords, Tailscale auth key) via iCloud Keychain (`kSecAttrSynchronizable`). A secret the user empties is recorded as a cleared-secret marker (`clearedSecretAccounts`) that travels in the synced envelope, so other devices delete their local copy instead of uploading it again.
 - **Widget toggle settle:** `ToggleTunnelIntent.perform()` ignores initial `.disconnected` before `.connecting` begins; `PacketTunnelProvider` reloads widget timelines *after* calling its start/stop completion handler.
 
 ## Build Commands

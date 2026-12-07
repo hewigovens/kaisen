@@ -11,6 +11,7 @@ enum KaisenConstants {
     static let widgetKind = "dev.hewig.kaisen.widget"
     static let settingsKey = "kaisen.profile.settings.v2"
     static let settingsUpdatedAtKey = "kaisen.profile.settings.updatedAt"
+    static let clearedSecretsKey = "kaisen.profile.settings.clearedSecrets"
     static let iCloudSyncEnabledKey = "kaisen.icloud.sync.enabled"
     static let iCloudSettingsKey = "kaisen.icloud.settings.v1"
     static let lastErrorKey = "kaisen.tunnel.lastError"
