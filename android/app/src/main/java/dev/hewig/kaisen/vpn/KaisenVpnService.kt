@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import dev.hewig.kaisen.MainActivity
 import dev.hewig.kaisen.R
 import dev.hewig.kaisen.data.Settings
@@ -41,6 +42,7 @@ class KaisenVpnService : VpnService() {
         const val STOP = "dev.hewig.kaisen.STOP"
         const val RELOAD = "dev.hewig.kaisen.RELOAD"
         private const val CHANNEL = "tunnel"
+        private const val TAG = "KaisenVpn"
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -115,33 +117,18 @@ class KaisenVpnService : VpnService() {
     }
 
     /**
-     * Starts a tunnel from the saved settings and returns whether one is running afterwards.
-     * [replacing] is disposed only once the new tunnel has started, so a reload that fails to
-     * start keeps it alive; a failed first start shuts the service down.
+     * Starts a tunnel from the saved settings and returns whether one is running afterwards:
+     * a reload that fails to start keeps [replacing] alive, a failed first start shuts the
+     * service down.
      */
     private fun startTunnel(alwaysOn: Boolean, replacing: KaisenEngine?): Boolean {
-        var newTunnel: KaisenEngine? = null
+        val settings: Settings
+        val tunnel: KaisenEngine
         try {
             startForeground(1, notification(alwaysOn))
-            val settings = Settings.load(this)
-            val tunnel = KaisenEngine(settings.config(this), object : SocketProtector {
-                override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
-            })
-            newTunnel = tunnel
-            val fd = establishTun(settings.cidr).detachFd()
-            // Rust duplicates fd during start. Close the Android copy on either outcome.
-            ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
-            engine = tunnel
-            activeEngine = tunnel
-            replacing?.dispose()
-            startNetworkMonitoring()
-            handler.removeCallbacks(poll)
-            status.value = TunnelState(active = settings, alwaysOn = alwaysOn)
-            KaisenWidgetProvider.updateAll(this)
-            poll.run()
-            return true
+            settings = Settings.load(this)
+            tunnel = launchEngine(settings)
         } catch (error: Exception) {
-            newTunnel?.dispose()
             val message = error.localizedMessage ?: "Could not start the tunnel."
             if (replacing == null) {
                 shutdown(message)
@@ -150,6 +137,41 @@ class KaisenVpnService : VpnService() {
             status.value = status.value.copy(error = message)
             KaisenWidgetProvider.updateAll(this)
             return true
+        }
+        // The new tunnel carries traffic from here on, so a failing follow-up step is logged
+        // instead of tearing it down.
+        engine = tunnel
+        activeEngine = tunnel
+        handler.removeCallbacks(poll)
+        status.value = TunnelState(active = settings, alwaysOn = alwaysOn)
+        afterStart("dispose the previous engine") { replacing?.dispose() }
+        afterStart("monitor the network") { startNetworkMonitoring() }
+        afterStart("update the widget") { KaisenWidgetProvider.updateAll(this) }
+        handler.post(poll)
+        return true
+    }
+
+    /** Builds an engine and starts it on a new TUN interface, disposing it if that fails. */
+    private fun launchEngine(settings: Settings): KaisenEngine {
+        val tunnel = KaisenEngine(settings.config(this), object : SocketProtector {
+            override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
+        })
+        try {
+            val fd = establishTun(settings.cidr).detachFd()
+            // Rust duplicates fd during start. Close the Android copy on either outcome.
+            ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
+        } catch (error: Exception) {
+            tunnel.dispose()
+            throw error
+        }
+        return tunnel
+    }
+
+    private inline fun afterStart(step: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (error: Exception) {
+            Log.w(TAG, "Tunnel started, but could not $step", error)
         }
     }
 
