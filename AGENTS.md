@@ -42,6 +42,7 @@ Choose the smallest validation that exercises the changed behavior:
 ```bash
 cargo test -p <crate>                                           # focused Rust crate tests
 cargo test -p kaisen-ffi                                        # FFI default features (no Tailscale)
+cargo test -p kaisen-proxy --test live -- --ignored            # live proxy tests from .env; ignored in CI
 cargo run -p kaisen-cli -- probe-proxy [--h3] ifconfig.me:80    # live HTTP/2 or HTTP/3 probe
 ./scripts/build-ios.sh                                          # only when UniFFI / Rust FFI changed
 ./scripts/build-android.sh                                      # only when UniFFI / Rust FFI changed
