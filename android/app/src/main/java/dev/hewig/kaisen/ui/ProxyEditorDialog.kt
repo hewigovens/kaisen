@@ -10,6 +10,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.StoredProxy
 import dev.hewig.kaisen.data.label
+import dev.hewig.kaisen.data.profile
 import dev.hewig.kaisen.data.uniqueFfiNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

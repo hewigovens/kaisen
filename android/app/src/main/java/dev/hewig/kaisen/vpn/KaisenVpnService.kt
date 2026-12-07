@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.IpPrefix
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
@@ -16,8 +15,8 @@ import android.os.ParcelFileDescriptor
 import dev.hewig.kaisen.MainActivity
 import dev.hewig.kaisen.R
 import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.data.config
 import dev.hewig.kaisen.widget.KaisenWidgetProvider
-import java.net.InetAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.kaisen_ffi.KaisenEngine
@@ -49,7 +48,7 @@ class KaisenVpnService : VpnService() {
     private val connectivity by lazy { requireNotNull(getSystemService(ConnectivityManager::class.java)) }
     private var monitoring = false
     private var activeNetwork: Network? = null
-    private val network = object : ConnectivityManager.NetworkCallback() {
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (activeNetwork != network) {
                 activeNetwork = network
@@ -99,48 +98,28 @@ class KaisenVpnService : VpnService() {
         close()
     }
 
-    private fun parseCidr(cidr: String): Pair<String, Int> {
-        val parts = cidr.trim().split("/")
-        require(parts.size == 2) { "Invalid Localhost CIDR: $cidr" }
-        val prefix = parts[1].toIntOrNull()?.takeIf { it in 0..32 }
-            ?: error("Invalid Localhost CIDR prefix: $cidr")
-        val bytes = InetAddress.getByName(parts[0]).address
-        require(bytes.size == 4) { "Localhost CIDR must be IPv4: $cidr" }
-        val raw = ((bytes[0].toInt() and 0xFF) shl 24) or
-            ((bytes[1].toInt() and 0xFF) shl 16) or
-            ((bytes[2].toInt() and 0xFF) shl 8) or
-            (bytes[3].toInt() and 0xFF)
-        val mask = if (prefix == 0) 0 else -1 shl (32 - prefix)
-        val masked = raw and mask
-        val networkAddr = InetAddress.getByAddress(
-            byteArrayOf(
-                (masked ushr 24).toByte(),
-                (masked ushr 16).toByte(),
-                (masked ushr 8).toByte(),
-                masked.toByte(),
-            ),
-        ).hostAddress ?: error("Invalid Localhost CIDR: $cidr")
-        return networkAddr to prefix
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val alwaysOn = isAlwaysOnActive()
-        if (intent?.action == STOP) {
-            if (alwaysOn) return START_STICKY
-            shutdown()
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val isReload = intent?.action == RELOAD
-        if (isReload) {
-            if (engine == null) {
-                stopSelf(startId)
-                return START_NOT_STICKY
+        val current = engine
+        val keepRunning = when (intent?.action) {
+            STOP -> {
+                if (!alwaysOn) shutdown()
+                alwaysOn
             }
-        } else if (engine != null) {
-            return stickyMode(alwaysOn)
+            RELOAD -> current != null && startTunnel(alwaysOn, replacing = current)
+            else -> current != null || startTunnel(alwaysOn, replacing = null)
         }
-        val previousEngine = if (isReload) engine else null
+        if (keepRunning) return stickyMode(alwaysOn)
+        stopSelf(startId)
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Starts a tunnel from the saved settings and returns whether one is running afterwards.
+     * [replacing] is disposed only once the new tunnel has started, so a reload that fails to
+     * start keeps it alive; a failed first start shuts the service down.
+     */
+    private fun startTunnel(alwaysOn: Boolean, replacing: KaisenEngine?): Boolean {
         var newTunnel: KaisenEngine? = null
         try {
             startForeground(1, notification(alwaysOn))
@@ -149,59 +128,44 @@ class KaisenVpnService : VpnService() {
                 override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
             })
             newTunnel = tunnel
-            val (localDevAddr, localDevPrefix) = parseCidr(settings.cidr)
-            val builder = Builder().setSession("Kaisen")
-                .addAddress("198.18.0.1", 15)
-                .addRoute("0.0.0.0", 0)
-                .addRoute(localDevAddr, localDevPrefix)
-                .addRoute("100.64.0.0", 10)
-                .addDnsServer("198.18.0.2")
-                .setMtu(1500)
-                .addDisallowedApplication(packageName)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setMetered(false)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                // Exclude LAN and multicast (LocalSend / mDNS / AirPlay) so local discovery works.
-                listOf(
-                    "192.168.0.0" to 16,
-                    "172.16.0.0" to 12,
-                    "224.0.0.0" to 4,
-                    "255.255.255.255" to 32,
-                ).forEach { (addr, prefix) ->
-                    builder.excludeRoute(IpPrefix(InetAddress.getByName(addr), prefix))
-                }
-            }
-            val descriptor = builder.establish() ?: error("VPN permission was revoked.")
-            val fd = descriptor.detachFd()
+            val fd = establishTun(settings.cidr).detachFd()
             // Rust duplicates fd during start. Close the Android copy on either outcome.
             ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
             engine = tunnel
             activeEngine = tunnel
-            previousEngine?.dispose()
-            if (!monitoring) {
-                activeNetwork = connectivity.activeNetwork
-                connectivity.registerDefaultNetworkCallback(network, handler)
-                monitoring = true
-            }
+            replacing?.dispose()
+            startNetworkMonitoring()
             handler.removeCallbacks(poll)
             status.value = TunnelState(active = settings, alwaysOn = alwaysOn)
             KaisenWidgetProvider.updateAll(this)
             poll.run()
-            return stickyMode(alwaysOn)
+            return true
         } catch (error: Exception) {
             newTunnel?.dispose()
             val message = error.localizedMessage ?: "Could not start the tunnel."
-            if (previousEngine != null) {
-                // Keep the previous tunnel alive when a hot-reload fails.
-                status.value = status.value.copy(error = message)
-                KaisenWidgetProvider.updateAll(this)
-                return stickyMode(alwaysOn)
+            if (replacing == null) {
+                shutdown(message)
+                return false
             }
-            shutdown(message)
-            stopSelf(startId)
-            return START_NOT_STICKY
+            status.value = status.value.copy(error = message)
+            KaisenWidgetProvider.updateAll(this)
+            return true
         }
+    }
+
+    private fun startNetworkMonitoring() {
+        if (monitoring) return
+        activeNetwork = connectivity.activeNetwork
+        connectivity.registerDefaultNetworkCallback(networkCallback, handler)
+        monitoring = true
+    }
+
+    private fun stopNetworkMonitoring() {
+        if (monitoring) {
+            connectivity.unregisterNetworkCallback(networkCallback)
+            monitoring = false
+        }
+        activeNetwork = null
     }
 
     override fun onRevoke() {
@@ -210,11 +174,7 @@ class KaisenVpnService : VpnService() {
 
     private fun shutdown(error: String? = null) {
         handler.removeCallbacks(poll)
-        if (monitoring) {
-            connectivity.unregisterNetworkCallback(network)
-            monitoring = false
-        }
-        activeNetwork = null
+        stopNetworkMonitoring()
         activeEngine = null
         engine?.dispose()
         engine = null

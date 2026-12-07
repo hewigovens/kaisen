@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.ui.DebugLogsScreen
@@ -34,6 +35,9 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_CONNECT_TOKEN = "dev.hewig.kaisen.EXTRA_CONNECT_TOKEN"
+
+        // The activity is exported, so a connect request must carry this per-process secret
+        // that only our own code (the widget) can know.
         private val CONNECT_TOKEN = UUID.randomUUID().toString()
 
         fun connectIntent(context: Context): Intent =
@@ -41,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 .putExtra(EXTRA_CONNECT_TOKEN, CONNECT_TOKEN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
     private var permissionMessage by mutableStateOf<String?>(null)
     private val serviceIntent get() = Intent(this, KaisenVpnService::class.java)
 
@@ -75,96 +80,116 @@ class MainActivity : ComponentActivity() {
         handleConnectIntent(intent)
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         KaisenWidgetProvider.updateAll(this)
         handleConnectIntent(intent)
-        setContent {
-            val state by KaisenVpnService.state.collectAsState()
-            var settings by remember { mutableStateOf(Settings.load(this)) }
-            var saveError by remember { mutableStateOf<String?>(null) }
-            var tab by rememberSaveable { mutableIntStateOf(0) }
-            var trafficDetailsTab by rememberSaveable { mutableStateOf<Int?>(null) }
-            var showingLogs by rememberSaveable { mutableStateOf(false) }
-            val dark = isSystemInDarkTheme()
-            val colorScheme = when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(this)
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(this)
-                dark -> darkColorScheme()
-                else -> lightColorScheme()
-            }
-            MaterialTheme(colorScheme = colorScheme) {
-                val activeTrafficTab = trafficDetailsTab
-                if (activeTrafficTab != null) {
-                    BackHandler { trafficDetailsTab = null }
-                    TrafficDetailsScreen(initialTab = activeTrafficTab, onBack = { trafficDetailsTab = null })
-                } else if (showingLogs) {
-                    BackHandler { showingLogs = false }
-                    DebugLogsScreen(onBack = { showingLogs = false })
-                } else {
-                    Scaffold { padding ->
-                        Column(Modifier.fillMaxSize().padding(padding)) {
-                            Text("回線  Kaisen", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineMedium)
-                            PrimaryTabRow(selectedTabIndex = tab) {
-                                listOf("Tunnel", "Settings").forEachIndexed { index, label ->
-                                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+        setContent { KaisenTheme { Content() } }
+    }
+
+    @Composable
+    private fun Content() {
+        val state by KaisenVpnService.state.collectAsState()
+        var settings by remember { mutableStateOf(Settings.load(this)) }
+        var saveError by remember { mutableStateOf<String?>(null) }
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        var trafficDetailsTab by rememberSaveable { mutableStateOf<Int?>(null) }
+        var showingLogs by rememberSaveable { mutableStateOf(false) }
+
+        fun persist(updated: Settings): Boolean = try {
+            updated.save(this)
+            settings = updated
+            saveError = null
+            KaisenWidgetProvider.updateAll(this)
+            true
+        } catch (e: Exception) {
+            saveError = "Failed to save settings: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            false
+        }
+
+        val activeTrafficTab = trafficDetailsTab
+        if (activeTrafficTab != null) {
+            BackHandler { trafficDetailsTab = null }
+            TrafficDetailsScreen(initialTab = activeTrafficTab, onBack = { trafficDetailsTab = null })
+        } else if (showingLogs) {
+            BackHandler { showingLogs = false }
+            DebugLogsScreen(onBack = { showingLogs = false })
+        } else {
+            HomeScaffold(tab = tab, onSelectTab = { tab = it }, saveError = saveError) {
+                if (tab == 0) {
+                    TunnelTab(
+                        state = state,
+                        settings = settings,
+                        message = saveError ?: permissionMessage,
+                        onOpenTraffic = { trafficDetailsTab = it },
+                        onSelectProxy = { proxyId ->
+                            if (settings.selected != proxyId && persist(settings.copy(selected = proxyId))) {
+                                if (state.active != null) {
+                                    startService(serviceIntent.setAction(KaisenVpnService.RELOAD))
                                 }
                             }
-                            if (tab == 1 && saveError != null) {
-                                Text(
-                                    saveError!!,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                            key(tab) {
-                                Column(
-                                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    fun persist(updated: Settings): Boolean = try {
-                                        updated.save(this@MainActivity)
-                                        settings = updated
-                                        saveError = null
-                                        KaisenWidgetProvider.updateAll(this@MainActivity)
-                                        true
-                                    } catch (e: Exception) {
-                                        saveError = "Failed to save settings: ${e.localizedMessage ?: e.javaClass.simpleName}"
-                                        false
-                                    }
-                                    if (tab == 0) {
-                                        TunnelTab(
-                                            state = state,
-                                            settings = settings,
-                                            message = saveError ?: permissionMessage,
-                                            onOpenTraffic = { trafficDetailsTab = it },
-                                            onSelectProxy = { proxyId ->
-                                                if (settings.selected != proxyId && persist(settings.copy(selected = proxyId))) {
-                                                    if (state.active != null) {
-                                                        startService(serviceIntent.setAction(KaisenVpnService.RELOAD))
-                                                    }
-                                                }
-                                            },
-                                        ) { enabled ->
-                                            permissionMessage = null
-                                            if (enabled) requestConnect()
-                                            else startService(serviceIntent.setAction(KaisenVpnService.STOP))
-                                        }
-                                    } else {
-                                        SettingsTab(
-                                            settings = settings,
-                                            connected = state.active != null,
-                                            onOpenLogs = { showingLogs = true },
-                                        ) { persist(it) }
-                                    }
-                                }
-                            }
-                        }
+                        },
+                    ) { enabled ->
+                        permissionMessage = null
+                        if (enabled) requestConnect()
+                        else startService(serviceIntent.setAction(KaisenVpnService.STOP))
                     }
+                } else {
+                    SettingsTab(
+                        settings = settings,
+                        connected = state.active != null,
+                        onOpenLogs = { showingLogs = true },
+                    ) { persist(it) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KaisenTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val colorScheme = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+    MaterialTheme(colorScheme = colorScheme, content = content)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScaffold(
+    tab: Int,
+    onSelectTab: (Int) -> Unit,
+    saveError: String?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            Text("回線  Kaisen", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineMedium)
+            PrimaryTabRow(selectedTabIndex = tab) {
+                listOf("Tunnel", "Settings").forEachIndexed { index, label ->
+                    Tab(selected = tab == index, onClick = { onSelectTab(index) }, text = { Text(label) })
+                }
+            }
+            if (tab == 1 && saveError != null) {
+                Text(
+                    saveError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            key(tab) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    content = content,
+                )
             }
         }
     }
