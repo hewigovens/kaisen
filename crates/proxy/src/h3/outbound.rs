@@ -27,6 +27,26 @@ const H3_UDP_SOCK_BUF_SIZE: usize = 2 * 1024 * 1024;
 /// window on upload; 1350 is the datagram size Chrome and Cloudflare use on the public internet.
 const H3_MAX_UDP_PAYLOAD: u16 = 1350;
 
+/// Why an H3 dial failed, so `AutoProxyOutbound` can tell a QUIC problem from a target problem.
+pub(crate) enum H3DialError {
+    /// The QUIC session is gone; a fresh one may still work.
+    SessionDead(io::Error),
+    /// QUIC failed or went silent while the session still looks open.
+    Transport(io::Error),
+    /// The proxy was reachable over QUIC, so the failure is its answer for this target.
+    Target(io::Error),
+}
+
+impl From<H3DialError> for io::Error {
+    fn from(err: H3DialError) -> Self {
+        match err {
+            H3DialError::SessionDead(err)
+            | H3DialError::Transport(err)
+            | H3DialError::Target(err) => err,
+        }
+    }
+}
+
 struct PooledH3 {
     endpoint: quinn::Endpoint,
     connection: quinn::Connection,
@@ -211,26 +231,31 @@ impl H3ProxyOutbound {
         }
     }
 
-    /// Opens one `CONNECT` stream on `conn`. The `bool` beside an error is true when the QUIC
-    /// session itself is dead, so the caller should evict it and retry on a fresh one.
     async fn try_connect_once(
         &self,
         conn: &quinn::Connection,
         authority: &str,
         auth_header: Option<&[u8]>,
-    ) -> Result<Box<dyn AsyncReadWrite>, (io::Error, bool)> {
-        let (mut send, mut recv) = conn
-            .open_bi()
-            .await
-            .map_err(|e| (io::Error::other(format!("H3 open_bi error: {e}")), true))?;
+    ) -> Result<Box<dyn AsyncReadWrite>, H3DialError> {
+        let session_error = |err: io::Error| {
+            if conn.close_reason().is_some() {
+                H3DialError::SessionDead(err)
+            } else {
+                H3DialError::Transport(err)
+            }
+        };
+        let datagrams_before = conn.stats().udp_rx.datagrams;
+
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| {
+            H3DialError::SessionDead(io::Error::other(format!("H3 open_bi error: {e}")))
+        })?;
 
         let headers_frame =
             encode_connect_headers_frame(authority, DEFAULT_USER_AGENT, auth_header);
         if let Err(err) = send.write_all(&headers_frame).await {
-            return Err((
-                io::Error::other(format!("H3 CONNECT write error: {err}")),
-                conn.close_reason().is_some(),
-            ));
+            return Err(session_error(io::Error::other(format!(
+                "H3 CONNECT write error: {err}"
+            ))));
         }
 
         let status = match tokio::time::timeout(
@@ -241,59 +266,74 @@ impl H3ProxyOutbound {
         {
             Ok(Ok(s)) => s,
             Ok(Err(err)) => {
-                let dead = conn.close_reason().is_some();
-                if !dead {
+                let err = session_error(err);
+                if !matches!(err, H3DialError::SessionDead(_)) {
                     let _ = send.reset(0u32.into());
                 }
-                return Err((err, dead));
+                return Err(err);
             }
             Err(_) => {
                 let _ = send.reset(0u32.into());
-                return Err((
-                    io::Error::new(io::ErrorKind::TimedOut, "H3 CONNECT response timed out"),
-                    false,
-                ));
+                // A reachable proxy acknowledges the request packet at once, even while it is
+                // still dialing the target. No datagram at all means QUIC stopped getting through.
+                let proxy_reachable = conn.stats().udp_rx.datagrams > datagrams_before;
+                let err = io::Error::new(io::ErrorKind::TimedOut, "H3 CONNECT response timed out");
+                return Err(if proxy_reachable {
+                    H3DialError::Target(err)
+                } else {
+                    H3DialError::Transport(err)
+                });
             }
         };
 
         if status != 200 {
             let _ = send.finish();
-            return Err((
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "H3 proxy '{}' rejected CONNECT {authority} with status {status}",
-                        self.config.name
-                    ),
+            return Err(H3DialError::Target(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "H3 proxy '{}' rejected CONNECT {authority} with status {status}",
+                    self.config.name
                 ),
-                false,
-            ));
+            )));
         }
 
         Ok(Box::new(H3TunnelStream::new(send, recv)))
     }
 
-    async fn open_connect_stream(&self, authority: &str) -> io::Result<Box<dyn AsyncReadWrite>> {
+    pub(crate) async fn dial(
+        &self,
+        target: &TargetAddr,
+    ) -> Result<Box<dyn AsyncReadWrite>, H3DialError> {
+        let authority = target.authority();
         let auth_header = self.config.proxy_auth_header();
         let mut last_err = None;
         for attempt in 0..2 {
-            let (session_id, conn) = self.get_or_connect().await?;
+            let (session_id, conn) = self
+                .get_or_connect()
+                .await
+                .map_err(H3DialError::Transport)?;
             match self
-                .try_connect_once(&conn, authority, auth_header.as_ref().map(|v| v.as_bytes()))
+                .try_connect_once(
+                    &conn,
+                    &authority,
+                    auth_header.as_ref().map(|v| v.as_bytes()),
+                )
                 .await
             {
                 Ok(stream) => return Ok(stream),
-                Err((err, true)) => {
+                Err(H3DialError::SessionDead(err)) => {
                     warn!(proxy = %self.config.name, attempt, error = %err, "H3 session dead; resetting");
                     self.pool
                         .evict_if(session_id, |old| old.close(b"reset"))
                         .await;
                     last_err = Some(err);
                 }
-                Err((err, false)) => return Err(err),
+                Err(err) => return Err(err),
             }
         }
-        Err(last_err.unwrap_or_else(|| io::Error::other("H3 CONNECT failed")))
+        Err(H3DialError::SessionDead(
+            last_err.unwrap_or_else(|| io::Error::other("H3 CONNECT failed")),
+        ))
     }
 
     async fn resolve_proxy_addrs(&self) -> io::Result<Vec<SocketAddr>> {
@@ -324,8 +364,7 @@ impl Outbound for H3ProxyOutbound {
     }
 
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
-        let authority = target.authority();
-        self.open_connect_stream(&authority).await
+        Ok(self.dial(&target).await?)
     }
 
     async fn prewarm(&self) {

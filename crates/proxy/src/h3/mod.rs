@@ -5,4 +5,4 @@ mod stream;
 mod tests;
 
 pub use outbound::H3ProxyOutbound;
-pub(crate) use outbound::H3_PER_ADDR_TIMEOUT;
+pub(crate) use outbound::{H3DialError, H3_PER_ADDR_TIMEOUT};
