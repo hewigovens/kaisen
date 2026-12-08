@@ -155,6 +155,8 @@ archive_and_export() {
     asc publish testflight \
       --app "$app_id" \
       "$artifact_flag" "$artifact_path" \
+      --version "$version" \
+      --build-number "$build_num" \
       --group "$TESTFLIGHT_GROUP" \
       --platform "$asc_platform" \
       --submit --confirm \
