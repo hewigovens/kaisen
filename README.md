@@ -8,7 +8,7 @@ Mobile OSes allow only a single active personal VPN tunnel at a time. **Kaisen**
 
 1. **Localhost Loopback Bridge** — Routes a virtual subnet (default `10.7.0.0/24`) to `127.0.0.1:<port>` with optional port remapping for on-device iOS/Android debugging. Always enabled on Android; on iOS it is off by default and available in Developer mode.
 2. **Native Tailscale (`tailscale-rs`)** — Joins your Tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) directly in userspace, with device-specific hostnames (`kaisen-<device>`) and Tailnet Lock unsigned-node detection.
-3. **HTTP/2 Native Proxy, Chaining & DoH** — Multiplexed RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`) with multiple named profiles, N-hop proxy-to-proxy chaining (`Relay Proxy`), optional per-proxy RFC 8484 DNS-over-HTTPS (`DoH URL`), and live in-app proxy validation.
+3. **HTTP/2 Native Proxy, Chaining & DoH** — Multiplexed RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (BoringSSL with Chrome's ClientHello + `h2`) with multiple named profiles, N-hop proxy-to-proxy chaining (`Relay Proxy`), optional per-proxy RFC 8484 DNS-over-HTTPS (`DoH URL`), and live in-app proxy validation.
 4. **Fast Rule Engine & Compact GeoIP (`KGEO`)** — Ordered `Domain Exact`, `Domain Suffix`, `IP CIDR`, and `GeoIP` rules routing to `Direct`, `Tailnet`, `Proxy`, or `Reject`, with one-tap `Bypass China (CN)` / `Bypass Japan (JP)` presets backed by a ~150 KB binary GeoIP table.
 5. **Live Diagnostics** — Real-time Traffic Details (`Active TCP`, `Recent`, `DNS Queries`) and an in-app 300-line ring-buffer Debug Logs viewer with copy & share.
 

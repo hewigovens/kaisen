@@ -4,7 +4,7 @@
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by Xcode and Gradle (`./scripts/build-geoip.sh`).
 - `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and the Localhost L3 reflector (`stack/packet.rs`).
-- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
+- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with BoringSSL for TLS over TCP and `rustls` (`ring`) for QUIC, both trusting `webpki-roots`, `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
 - `crates/localhost` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
 - `crates/ffi-bridge` — UniFFI 0.33 exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `ProxyProtocol`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`), `start_with_device` for non-fd TUNs, and `uniffi-bindgen` behind `--features bindgen-cli`.
@@ -43,12 +43,17 @@
 ### 5. HTTP/2 & HTTP/3 Proxy Protocol Strictness
 
 - **HTTP/2 (`crates/proxy/src/h2/`):** Strict ALPN `h2` and RFC 9110 §9.3.6 `CONNECT` with `:method = CONNECT`, `:authority = host:port`, `Host` + browser `User-Agent`, and **omitted** `:scheme` and `:path`. Supports N-hop `dialer_proxy` chaining (topologically ordered with cycle detection in `crates/ffi-bridge/src/builder/proxies.rs`).
+- **Chrome ClientHello (`crates/proxy/src/tls/`):** Every TLS-over-TCP handshake (HTTP/2 proxy and DoH) goes through `tls::TlsConnector`, which drives BoringSSL (`boring`) with Chromium's `SSLClientSocketImpl` settings so the ClientHello is Chrome's (JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99` for Chrome 159).
+  - `tls::tests::client_hello_matches_chrome` pins the wire shape. When updating `boring` or following a new Chrome release, re-capture a real Chrome ClientHello and update the expected values, `trust_anchors.rs`, and `chrome_trust_anchors.pem` (Chrome Root Store `additional_certs` with `tls_trust_anchor: true`) together.
+  - Certificates are verified by `rustls`'s WebPKI verifier inside BoringSSL's custom verify callback; never fall back to BoringSSL's own X.509 store or skip the callback.
+  - BoringSSL is C++: Xcode targets that link `KaisenFFI` need `-lc++`, the Android build ships `libc++_shared.so` (`cargo ndk --link-libcxx-shared`), and building needs CMake (plus Ninja and NASM to cross-compile for Windows).
+  - QUIC keeps `rustls`; its ClientHello and Initial packet are not Chrome's.
 - **HTTP/3 (`crates/proxy/src/h3/`):** Direct `quinn` + compact RFC 9114 §4.4 / RFC 9204 static-only QPACK framing.
   - Do **not** depend on `h3` 0.0.8 — its `Pseudo::request()` illegally injects `:scheme: https` and `:path: /` on `CONNECT`, causing `H3_MESSAGE_ERROR` on `quic-go/http3` / Liner / Caddy.
   - Strictly omit `:scheme` and `:path`, advertise `SETTINGS_QPACK_MAX_TABLE_CAPACITY = 0`, and open `CONNECT` streams immediately after sending client Control + `SETTINGS` without waiting for server `SETTINGS` (0 extra RTT, matching `phuslu/liner`).
   - HTTP/3 profiles cannot set `dialer_proxy` (QUIC uses UDP), though HTTP/2 exits may chain over an HTTP/3 entry.
 - Do not add HTTP/1.1 fallback, Shadowsocks, VMess, or VLESS.
-- Call `kaisen_proxy::ensure_crypto_provider()` before initializing `tailscale-rs` or TLS so `rustls` has a process-level `ring` `CryptoProvider`.
+- Call `kaisen_proxy::ensure_crypto_provider()` before initializing `tailscale-rs` or QUIC so `rustls` has a process-level `ring` `CryptoProvider`.
 
 ### 6. Native Tailscale Fork
 

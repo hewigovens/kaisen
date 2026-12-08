@@ -559,6 +559,10 @@
           "@executable_path/Frameworks",
           "@executable_path/../Frameworks"
         ],
+        "OTHER_LDFLAGS": [
+          "$(inherited)",
+          "-lc++"
+        ],
         "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "TARGETED_DEVICE_FAMILY": "1,2",
@@ -583,6 +587,10 @@
           "$(inherited)",
           "@executable_path/Frameworks",
           "@executable_path/../Frameworks"
+        ],
+        "OTHER_LDFLAGS": [
+          "$(inherited)",
+          "-lc++"
         ],
         "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen",
         "PRODUCT_NAME": "$(TARGET_NAME)",
@@ -709,6 +717,10 @@
           "@executable_path/../Frameworks",
           "@executable_path/../../../../Frameworks"
         ],
+        "OTHER_LDFLAGS": [
+          "$(inherited)",
+          "-lc++"
+        ],
         "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen.tunnel",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SKIP_INSTALL": "YES",
@@ -736,6 +748,10 @@
           "@executable_path/../../Frameworks",
           "@executable_path/../Frameworks",
           "@executable_path/../../../../Frameworks"
+        ],
+        "OTHER_LDFLAGS": [
+          "$(inherited)",
+          "-lc++"
         ],
         "PRODUCT_BUNDLE_IDENTIFIER": "dev.hewig.kaisen.tunnel",
         "PRODUCT_NAME": "$(TARGET_NAME)",

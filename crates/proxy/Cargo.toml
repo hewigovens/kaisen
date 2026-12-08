@@ -7,7 +7,11 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+boring.workspace = true
+boring-sys.workspace = true
+brotli-decompressor.workspace = true
 bytes.workspace = true
+foreign-types.workspace = true
 h2.workspace = true
 http.workspace = true
 kaisen-vpn-core.workspace = true
@@ -17,9 +21,10 @@ rustls.workspace = true
 rustls-pki-types.workspace = true
 socket2.workspace = true
 tokio.workspace = true
-tokio-rustls.workspace = true
+tokio-boring.workspace = true
 tracing.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
 rcgen = "0.13"
+tokio-rustls.workspace = true

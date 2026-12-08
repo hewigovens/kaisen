@@ -1,6 +1,8 @@
 mod connector;
 #[cfg(test)]
 mod tests;
+mod trust_anchors;
+mod verify;
 mod webpki;
 
 pub(crate) use connector::{TlsConnector, TlsStream};
