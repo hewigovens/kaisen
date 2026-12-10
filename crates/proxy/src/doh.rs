@@ -1,17 +1,15 @@
 use crate::config::DEFAULT_USER_AGENT;
 use crate::pool::SessionPool;
-use crate::tls;
+use crate::tls::TlsConnector;
 use async_trait::async_trait;
 use bytes::Bytes;
 use h2::client::SendRequest;
 use http::{Method, Request, StatusCode, Uri};
 use kaisen_vpn_core::outbound::{connect_tcp_protected, SocketProtector};
 use kaisen_vpn_core::rules::DnsTransport;
-use rustls_pki_types::ServerName;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio_rustls::TlsConnector;
 use tracing::{debug, warn};
 
 const DOH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -103,11 +101,9 @@ pub struct DohClient {
 impl DohClient {
     pub fn new(url: &str, protector: Option<Arc<dyn SocketProtector>>) -> io::Result<Self> {
         let endpoint = DohEndpoint::parse(url)?;
-        let tls_cfg = tls::client_config(None, b"h2")?;
-
         Ok(Self {
             endpoint,
-            tls_connector: TlsConnector::from(Arc::new(tls_cfg)),
+            tls_connector: TlsConnector::new(None)?,
             protector,
             pool: SessionPool::new(),
         })
@@ -155,13 +151,7 @@ impl DohClient {
         let tcp =
             tcp.ok_or_else(|| last_err.unwrap_or_else(|| io::Error::other("DoH TCP failed")))?;
 
-        let server_name = ServerName::try_from(self.endpoint.host.clone()).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidInput, format!("invalid SNI: {e}"))
-        })?;
-        let tls = self.tls_connector.connect(server_name, tcp).await?;
-        if tls.get_ref().1.alpn_protocol() != Some(b"h2".as_slice()) {
-            return Err(io::Error::other("DoH server did not negotiate ALPN h2"));
-        }
+        let tls = self.tls_connector.connect(&self.endpoint.host, tcp).await?;
 
         let (send_request, connection) = h2::client::Builder::new()
             .handshake(tls)

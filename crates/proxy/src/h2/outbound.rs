@@ -4,7 +4,7 @@ use crate::config::{
     H2_INITIAL_STREAM_WINDOW_SIZE,
 };
 use crate::pool::SessionPool;
-use crate::tls;
+use crate::tls::{TlsConnector, TlsStream};
 use async_trait::async_trait;
 use bytes::Bytes;
 use h2::client::SendRequest;
@@ -12,14 +12,11 @@ use http::{Method, Request, StatusCode, Uri};
 use kaisen_vpn_core::outbound::{
     connect_tcp_protected, AsyncReadWrite, Outbound, SocketProtector, TargetAddr,
 };
-use rustls_pki_types::ServerName;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::TlsConnector;
 use tracing::{debug, info, warn};
 
 /// Multiplexed HTTP/2 `CONNECT` proxy outbound (RFC 9110 §9.3.6).
@@ -52,11 +49,11 @@ impl H2ProxyOutbound {
         protector: Option<Arc<dyn SocketProtector>>,
         dialer: Option<Arc<dyn Outbound>>,
     ) -> io::Result<Self> {
-        let tls_config = tls::client_config(config.custom_roots.as_ref(), b"h2")?;
+        let tls_connector = TlsConnector::new(config.custom_roots.as_ref())?;
 
         Ok(Self {
             config,
-            tls_connector: TlsConnector::from(Arc::new(tls_config)),
+            tls_connector,
             protector,
             dialer,
             pool: SessionPool::new(),
@@ -231,14 +228,8 @@ impl H2ProxyOutbound {
             chained = self.dialer.is_some(),
             "establishing TLS+H2 session"
         );
-        let server_name = ServerName::try_from(sni_host.to_owned()).map_err(|e| {
-            warn!(proxy = %self.config.name, sni = %sni_host, error = %e, "invalid TLS SNI");
-            io::Error::new(io::ErrorKind::InvalidInput, format!("invalid SNI: {e}"))
-        })?;
-
-        let tls_stream = self
-            .tls_connector
-            .connect(server_name, transport)
+        self.tls_connector
+            .connect(sni_host, transport)
             .await
             .map_err(|e| {
                 warn!(
@@ -248,20 +239,7 @@ impl H2ProxyOutbound {
                     "TLS handshake failed"
                 );
                 e
-            })?;
-        let negotiated = tls_stream.get_ref().1.alpn_protocol();
-        if negotiated != Some(b"h2".as_slice()) {
-            let got = negotiated.map(|b| String::from_utf8_lossy(b).into_owned());
-            warn!(
-                proxy = %self.config.name,
-                alpn = ?got,
-                "proxy did not negotiate ALPN h2"
-            );
-            return Err(io::Error::other(format!(
-                "proxy did not negotiate ALPN h2 (got {got:?})"
-            )));
-        }
-        Ok(tls_stream)
+            })
     }
 
     fn build_connect_request(&self, target: &TargetAddr) -> io::Result<Request<()>> {
