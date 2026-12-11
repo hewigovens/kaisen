@@ -121,7 +121,11 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
-            .contextMenu { Toggle("Developer Mode", isOn: $manager.settings.developerMode) }
+            .contextMenu {
+                // The window's switch toggle style leaves a menu item disabled.
+                Toggle("Developer Mode", isOn: $manager.settings.developerMode)
+                    .toggleStyle(.automatic)
+            }
         }
         .onChange(of: manager.settings.developerMode) { _, enabled in
             if !enabled, selection == .localhost {
