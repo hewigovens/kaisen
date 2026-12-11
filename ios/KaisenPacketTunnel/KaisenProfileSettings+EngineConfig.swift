@@ -22,7 +22,7 @@ extension KaisenProfileSettings {
             .map { $0.toFfiProfile(nameByID: nameByID) }
 
         return KaisenConfig(
-            localhostCidr: developerMode ? localhostCidr : nil,
+            localhostCidr: localhostEnabled ? localhostCidr : nil,
             localhostPorts: [],
             portForwards: portForwards.map {
                 PortForward(virtualPort: $0.virtualPort, localPort: $0.localPort)

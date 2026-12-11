@@ -19,7 +19,7 @@
 
 ## Features & Invariants
 
-- **Developer mode:** `KaisenProfileSettings.developerMode` reveals Localhost and is the only state in which the tunnel gets the Localhost CIDR and `10.7.0.2` address.
+- **Developer mode (iOS only):** `KaisenProfileSettings.developerMode` reveals Localhost, and `localhostEnabled` is the only state in which the tunnel gets the Localhost CIDR and `10.7.0.2` address. macOS has no Localhost: apps there reach loopback directly, so it ignores the flag even when iCloud sync delivers it.
 - **On Demand:** Synced via `NEVPNManager.isOnDemandEnabled` + trusted Wi-Fi SSID disconnect rules.
 - **iCloud Config Sync:** Mirrors non-secret settings via `NSUbiquitousKeyValueStore` and secrets (proxy passwords, Tailscale auth key) via iCloud Keychain (`kSecAttrSynchronizable`). A secret the user empties is recorded as a cleared-secret marker (`clearedSecretAccounts`) that travels in the synced envelope, so other devices delete their local copy instead of uploading it again.
 - **Widget toggle settle:** `ToggleTunnelIntent.perform()` ignores initial `.disconnected` before `.connecting` begins; `PacketTunnelProvider` reloads widget timelines *after* calling its start/stop completion handler.

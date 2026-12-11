@@ -9,7 +9,6 @@ enum MacSidebarItem: Hashable {
     case proxy
     case rules
     case tailscale
-    case localhost
     case bypassDomains
     case traffic
     case logs
@@ -98,13 +97,6 @@ struct ContentView: View {
                 sidebarRow("Debug Logs", icon: "terminal", color: .gray)
                     .tag(MacSidebarItem.logs)
             }
-
-            if manager.settings.developerMode {
-                Section("Developer") {
-                    sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
-                        .tag(MacSidebarItem.localhost)
-                }
-            }
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 260)
@@ -120,17 +112,6 @@ struct ContentView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .contentShape(Rectangle())
-            .contextMenu {
-                // The window's switch toggle style leaves a menu item disabled.
-                Toggle("Developer Mode", isOn: $manager.settings.developerMode)
-                    .toggleStyle(.automatic)
-            }
-        }
-        .onChange(of: manager.settings.developerMode) { _, enabled in
-            if !enabled, selection == .localhost {
-                selection = .tunnel
-            }
         }
     }
 
@@ -198,8 +179,6 @@ struct ContentView: View {
                 config: $manager.settings.nativeTailscale,
                 proxyProfiles: manager.settings.proxyProfiles
             )
-        case .localhost:
-            LocalhostSettingsView(settings: $manager.settings)
         case .bypassDomains:
             BypassDomainsView(domains: $manager.settings.bypassDomains)
         case .traffic:

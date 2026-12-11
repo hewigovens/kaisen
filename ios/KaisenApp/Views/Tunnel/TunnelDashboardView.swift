@@ -158,7 +158,7 @@ struct TunnelDashboardView: View {
 
     private var activeRoutesSection: some View {
         Section("Active Routing") {
-            if manager.settings.developerMode {
+            if manager.settings.localhostEnabled {
                 SettingsRowLabel(
                     icon: "hammer.fill",
                     color: .orange,

@@ -40,7 +40,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
 
-        setTunnelNetworkSettings(buildNetworkSettings(localhost: settings.developerMode)) { [weak self] error in
+        setTunnelNetworkSettings(buildNetworkSettings(localhost: settings.localhostEnabled)) { [weak self] error in
             guard let self else { return }
             if let error {
                 self.recordFailure(error, stage: "Failed to apply tunnel network settings")

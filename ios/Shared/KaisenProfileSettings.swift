@@ -232,8 +232,7 @@ struct KaisenProfileSettings: Codable, Equatable {
     var customRules: [StoredRoutingRule]
     var connectOnDemand: Bool
     var trustedSSIDs: [String]
-    /// Reveals Localhost; while it is off the tunnel runs without the loopback bridge and its
-    /// addresses.
+    /// Reveals Localhost on iOS; see `localhostEnabled`.
     var developerMode: Bool
 
     init(
@@ -278,6 +277,17 @@ struct KaisenProfileSettings: Codable, Equatable {
         connectOnDemand = try c.decodeIfPresent(Bool.self, forKey: .connectOnDemand) ?? false
         trustedSSIDs = try c.decodeIfPresent([String].self, forKey: .trustedSSIDs) ?? []
         developerMode = try c.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
+    }
+
+    /// While this is off the tunnel runs without the loopback bridge and its addresses. Always
+    /// off on macOS: apps there reach loopback directly, and `developerMode` can still arrive
+    /// through iCloud sync from an iPhone.
+    var localhostEnabled: Bool {
+        #if os(iOS)
+        developerMode
+        #else
+        false
+        #endif
     }
 
     var activeProxyProfile: StoredProxyProfile? {
