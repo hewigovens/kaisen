@@ -423,7 +423,7 @@ async fn main() {
     let loopback: Arc<dyn Outbound> = Arc::new(LoopbackRedirectOutbound);
     let router = Arc::new(Router::new(
         RouterConfig::default(),
-        Arc::clone(&direct),
+        Some(Arc::clone(&direct)),
         Arc::clone(&direct),
         loopback,
         direct,

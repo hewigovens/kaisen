@@ -21,7 +21,7 @@ internal fun DevelopmentSection(settings: Settings, update: (Settings) -> Unit) 
     var editingCidr by remember { mutableStateOf(false) }
     var addingForward by remember { mutableStateOf(false) }
 
-    Section("Development") {
+    Section("Developer") {
         TextButton(onClick = { editingCidr = true }) { Text("Localhost CIDR · ${settings.cidr}") }
         if (settings.forwards.isNotEmpty()) {
             Text("Port forwards", style = MaterialTheme.typography.labelLarge)

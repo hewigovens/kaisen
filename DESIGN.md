@@ -58,7 +58,7 @@ All egress traffic flows through a single `Outbound` abstraction so routing and 
 4. **Router:**
    * Evaluates `(dst_ip, resolved_domain, dst_port)` against ordered rules:
      0. Reject TCP to `VIRTUAL_DNS_IP` (`198.18.0.2`, e.g. Android Private DNS DoT probes on `:853`) so the OS falls back to UDP/53 Fake-IP DNS immediately.
-     1. `LocalDevOutbound`: Matches configured local CIDR (default `10.7.0.0/24`) or dev ports.
+     1. `LocalhostOutbound`: Matches configured local CIDR (default `10.7.0.0/24`) or dev ports; skipped when the config carries no local CIDR (Developer mode off).
      2. `TailnetOutbound`: Matches `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, and `*.ts.net` (handled by `TailscaleOutbound` when enabled, or fallback outbound).
      3. `DirectOutbound`: LAN subnets (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`, loopback, link-local) and explicit bypass domains.
      4. **Compiled Rule Engine (`CompiledRuleSet`)**: Evaluates ordered user rules (`DomainExact`, `DomainSuffix`, `IpCidr`, `GeoIp`) routing to `Direct`, `Tailnet`, `Proxy(name)`, or `Reject`.

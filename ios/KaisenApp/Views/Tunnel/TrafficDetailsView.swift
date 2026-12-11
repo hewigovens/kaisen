@@ -161,7 +161,7 @@ struct TrafficDetailsView: View {
         case "Proxy": return .blue
         case "Direct": return .green
         case "Tailnet": return .indigo
-        case "LocalDev": return .orange
+        case "Localhost": return .orange
         case "Reject": return .red
         default: return .secondary
         }

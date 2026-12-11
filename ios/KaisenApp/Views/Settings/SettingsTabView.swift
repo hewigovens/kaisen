@@ -63,19 +63,6 @@ struct SettingsTabView: View {
                     }
                 }
 
-                Section("Development") {
-                    NavigationLink {
-                        LocalhostSettingsView(settings: $settings)
-                    } label: {
-                        SettingsRowLabel(
-                            icon: "hammer.fill",
-                            color: .orange,
-                            title: "Localhost",
-                            value: settings.localDevCidr
-                        )
-                    }
-                }
-
                 Section("Routing") {
                     NavigationLink {
                         RoutingRulesView(settings: $settings)
@@ -113,8 +100,24 @@ struct SettingsTabView: View {
                     }
                 }
 
+                if settings.developerMode {
+                    Section("Developer") {
+                        NavigationLink {
+                            LocalhostSettingsView(settings: $settings)
+                        } label: {
+                            SettingsRowLabel(
+                                icon: "hammer.fill",
+                                color: .orange,
+                                title: "Localhost",
+                                value: settings.localhostCidr
+                            )
+                        }
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: appVersion)
+                        .contextMenu { Toggle("Developer Mode", isOn: $settings.developerMode) }
                     LabeledContent("Virtual DNS", value: KaisenConstants.virtualDNSAddress)
                 }
             }

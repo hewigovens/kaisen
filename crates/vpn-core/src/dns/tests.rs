@@ -37,7 +37,7 @@ fn test_fake_ip_allocation_and_reverse_lookup() {
 }
 
 #[test]
-fn test_dns_dispatcher_a_and_aaaa_and_local_dev() {
+fn test_dns_dispatcher_a_and_aaaa_and_local_host() {
     let pool = Arc::new(FakeIpPool::default());
     let mut local_hosts = HashMap::new();
     local_hosts.insert("dev.local".to_string(), Ipv4Addr::new(10, 7, 0, 1));
@@ -60,7 +60,7 @@ fn test_dns_dispatcher_a_and_aaaa_and_local_dev() {
         Some("box.tailnet.ts.net")
     );
 
-    // 2. LocalDev host A query -> 10.7.0.1
+    // 2. Local host A query -> 10.7.0.1
     let q_dev = build_dns_query(0x5678, "dev.local", 1);
     let resp_dev = dispatcher.handle_query(&q_dev).unwrap();
     let dev_ip = Ipv4Addr::new(

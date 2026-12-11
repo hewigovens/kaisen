@@ -3,7 +3,7 @@
 ## Layout
 
 - `android/app/src/main/java/dev/hewig/kaisen/data/` — `Settings.kt` (JSON + `SecretBox` encryption) and UniFFI mapping (`FfiConfig.kt`).
-- `android/app/src/main/java/dev/hewig/kaisen/vpn/` — `KaisenVpnService` (Always-On VPN detection, `SocketProtector` → `VpnService.protect(fd)`) and `TunInterface.kt` (`VpnService.Builder`, LAN/multicast route exclusions on Android 13+).
+- `android/app/src/main/java/dev/hewig/kaisen/vpn/` — `KaisenVpnService` (Always-On VPN detection, `SocketProtector` → `VpnService.protect(fd)`) and `TunInterface.kt` (`VpnService.Builder`, LAN/multicast route exclusions on Android 13+; the Localhost route only in Developer mode, `Settings.developer`).
 - `android/app/src/main/java/dev/hewig/kaisen/ui/` — Jetpack Compose tabs (`TunnelTab.kt`, `SettingsTab.kt` + `Settings*Section.kt`, `ProxyEditorDialog.kt`, traffic/logs views).
 - `android/app/src/main/java/dev/hewig/kaisen/widget/` — Home-screen widget (`KaisenWidgetProvider`).
 - `android/uniffi.toml` — UniFFI 0.33 table format:

@@ -158,12 +158,14 @@ struct TunnelDashboardView: View {
 
     private var activeRoutesSection: some View {
         Section("Active Routing") {
-            SettingsRowLabel(
-                icon: "hammer.fill",
-                color: .orange,
-                title: "Localhost",
-                value: manager.settings.localDevCidr
-            )
+            if manager.settings.developerMode {
+                SettingsRowLabel(
+                    icon: "hammer.fill",
+                    color: .orange,
+                    title: "Localhost",
+                    value: manager.settings.localhostCidr
+                )
+            }
             SettingsRowLabel(
                 icon: "point.3.connected.trianglepath.dotted",
                 color: .indigo,

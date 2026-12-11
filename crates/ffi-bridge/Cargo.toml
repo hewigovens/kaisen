@@ -19,7 +19,7 @@ path = "src/bin/uniffi_bindgen.rs"
 required-features = ["bindgen-cli"]
 
 [dependencies]
-kaisen-local-dev.workspace = true
+kaisen-localhost.workspace = true
 kaisen-proxy.workspace = true
 kaisen-tailscale-outbound = { workspace = true, optional = true }
 kaisen-vpn-core.workspace = true

@@ -14,7 +14,7 @@ struct LocalhostSettingsView: View {
         Form {
             Section {
                 LabeledContent("Virtual CIDR") {
-                    TextField("", text: $settings.localDevCidr, prompt: Text("10.7.0.0/24"))
+                    TextField("", text: $settings.localhostCidr, prompt: Text("10.7.0.0/24"))
                         .labelsHidden()
                         .lineLimit(1)
                         .multilineTextAlignment(.trailing)

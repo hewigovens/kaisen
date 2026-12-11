@@ -89,3 +89,18 @@ fn test_http3_proxy_profile_and_chaining_rules() {
     bad_cfg.default_proxy_name = Some("bad-h3".to_string());
     assert!(build_routing(&bad_cfg, None).is_err());
 }
+
+#[test]
+fn test_localhost_off_without_cidr() {
+    assert!(build_routing(&base_config(), None)
+        .unwrap()
+        .router
+        .localhost_enabled());
+
+    let mut cfg = base_config();
+    cfg.localhost_cidr = None;
+    assert!(!build_routing(&cfg, None)
+        .unwrap()
+        .router
+        .localhost_enabled());
+}

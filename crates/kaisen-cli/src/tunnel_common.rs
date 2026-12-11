@@ -9,8 +9,8 @@ use std::time::Duration;
 pub fn config_from_env(tailscale_hostname: &str) -> Result<KaisenConfig, Box<dyn Error>> {
     let default_proxy = ProxyEnv::load()?.map(|proxy| proxy.profile("proxy"));
     Ok(KaisenConfig {
-        local_dev_cidr: "10.7.0.0/24".to_string(),
-        local_dev_ports: vec![],
+        localhost_cidr: Some("10.7.0.0/24".to_string()),
+        localhost_ports: vec![],
         port_forwards: vec![],
         tailnet_proxy: default_proxy.clone(),
         default_proxy,

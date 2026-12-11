@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/vpn-core",
     "crates/proxy",
-    "crates/local-dev",
+    "crates/localhost",
     "crates/tailscale-outbound",
     "crates/ffi-bridge",
     "crates/kaisen-cli",
@@ -36,7 +36,7 @@ webpki-roots = "0.26"
 
 kaisen-vpn-core = { path = "crates/vpn-core" }
 kaisen-proxy = { path = "crates/proxy" }
-kaisen-local-dev = { path = "crates/local-dev" }
+kaisen-localhost = { path = "crates/localhost" }
 kaisen-tailscale-outbound = { path = "crates/tailscale-outbound" }
 
 [profile.release]

@@ -83,10 +83,11 @@ pub struct PortForward {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct KaisenConfig {
-    /// Local loopback virtual subnet CIDR (e.g. "10.7.0.0/24").
-    pub local_dev_cidr: String,
-    /// Optional extra destination ports routed to LocalDevOutbound.
-    pub local_dev_ports: Vec<u16>,
+    /// Virtual subnet bridged to loopback (e.g. "10.7.0.0/24"). `None` turns Localhost off: no
+    /// loopback bridge, port forwards, local host names, or L3 reflector.
+    pub localhost_cidr: Option<String>,
+    /// Extra destination ports routed to the loopback bridge.
+    pub localhost_ports: Vec<u16>,
     /// Optional port remappings (`virtual_port -> 127.0.0.1:local_port`).
     pub port_forwards: Vec<PortForward>,
     /// Optional HTTP proxy profile dedicated to Tailnet traffic (`100.64.0.0/10`, `*.ts.net`)
@@ -98,7 +99,7 @@ pub struct KaisenConfig {
     pub proxy_profiles: Vec<ProxyProfile>,
     /// Optional default proxy name in `proxy_profiles` (takes precedence over `default_proxy`).
     pub default_proxy_name: Option<String>,
-    /// Ordered custom routing rules evaluated after LocalDev / Tailnet / LAN rules.
+    /// Ordered custom routing rules evaluated after Localhost / Tailnet / LAN rules.
     pub rules: Vec<RoutingRuleConfig>,
     /// Optional path to a compact `KGEO` binary GeoIP database (`geoip.bin`).
     pub geoip_db_path: Option<String>,

@@ -13,7 +13,7 @@ fn make_test_router() -> Router {
     let dummy: Arc<dyn Outbound> = Arc::new(DirectOutbound::new(None));
     Router::new(
         cfg,
-        Arc::clone(&dummy),
+        Some(Arc::clone(&dummy)),
         Arc::clone(&dummy),
         Arc::clone(&dummy),
         dummy,
@@ -24,10 +24,10 @@ fn make_test_router() -> Router {
 fn test_routing_priority_rules() {
     let router = make_test_router();
 
-    // 10.7.0.1 must match LocalDev, NOT 10.0.0.0/8 Direct!
+    // 10.7.0.1 must match Localhost, NOT 10.0.0.0/8 Direct!
     assert_eq!(
         router.decide("10.7.0.1".parse().unwrap(), None, 49152),
-        RouteKind::LocalDev
+        RouteKind::Localhost
     );
 
     // Other 10.x LAN addresses match Direct.
@@ -130,4 +130,23 @@ async fn test_route_async_ip_cidr_rule_without_geoip_and_priority_order() {
         .unwrap();
     assert_eq!(kind, RouteKind::Direct);
     assert_eq!(target, TargetAddr::Ip("203.0.113.42:443".parse().unwrap()));
+}
+
+#[test]
+fn test_localhost_off_without_outbound() {
+    let mut cfg = RouterConfig::default();
+    cfg.localhost_ports.push(8080);
+    let dummy: Arc<dyn Outbound> = Arc::new(DirectOutbound::new(None));
+    let router = Router::new(cfg, None, Arc::clone(&dummy), Arc::clone(&dummy), dummy);
+
+    assert!(!router.localhost_enabled());
+    // The Localhost subnet is plain 10.0.0.0/8 LAN again, and its ports route like any other.
+    assert_eq!(
+        router.decide("10.7.0.1".parse().unwrap(), None, 49152),
+        RouteKind::Direct
+    );
+    assert_eq!(
+        router.decide("198.18.0.21".parse().unwrap(), Some("github.com"), 8080),
+        RouteKind::Proxy
+    );
 }

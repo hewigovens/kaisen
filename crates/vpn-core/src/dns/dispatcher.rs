@@ -12,21 +12,21 @@ const CLASS_IN: u16 = 1;
 const ANSWER_TTL_SECS: u32 = 60;
 
 /// Minimal DNS dispatcher that responds to A/AAAA queries using `FakeIpPool`
-/// and optional static local-dev host overrides.
+/// and optional static local host overrides.
 pub struct DnsDispatcher {
     pool: Arc<FakeIpPool>,
-    local_dev_hosts: HashMap<String, Ipv4Addr>,
+    local_hosts: HashMap<String, Ipv4Addr>,
 }
 
 impl DnsDispatcher {
-    pub fn new(pool: Arc<FakeIpPool>, local_dev_hosts: HashMap<String, Ipv4Addr>) -> Self {
-        let normalized = local_dev_hosts
+    pub fn new(pool: Arc<FakeIpPool>, local_hosts: HashMap<String, Ipv4Addr>) -> Self {
+        let normalized = local_hosts
             .into_iter()
             .map(|(k, v)| (k.trim_end_matches('.').to_ascii_lowercase(), v))
             .collect();
         Self {
             pool,
-            local_dev_hosts: normalized,
+            local_hosts: normalized,
         }
     }
 
@@ -58,10 +58,10 @@ impl DnsDispatcher {
 
         let normalized = qname.trim_end_matches('.').to_ascii_lowercase();
 
-        // Only A queries are answered, from the local-dev hosts or a Fake-IP. AAAA and other
+        // Only A queries are answered, from the local hosts or a Fake-IP. AAAA and other
         // types get NODATA so clients fall back to the IPv4 Fake-IP.
         let answer = (qtype == TYPE_A && qclass == CLASS_IN && !normalized.is_empty()).then(|| {
-            self.local_dev_hosts
+            self.local_hosts
                 .get(&normalized)
                 .copied()
                 .unwrap_or_else(|| self.pool.allocate(&normalized))

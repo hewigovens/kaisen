@@ -3,9 +3,9 @@
 ## Workspace Layout
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by Xcode and Gradle (`./scripts/build-geoip.sh`).
-- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and LocalDevVPN L3 reflector (`stack/packet.rs`).
+- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and the Localhost L3 reflector (`stack/packet.rs`).
 - `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
-- `crates/local-dev` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
+- `crates/localhost` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
 - `crates/ffi-bridge` — UniFFI 0.33 exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `ProxyProtocol`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`), `start_with_device` for non-fd TUNs, and `uniffi-bindgen` behind `--features bindgen-cli`.
 - `crates/kaisen-cli` — Developer CLI (`probe-proxy [--h3]`, `probe-doh`, `probe-tailscale`, `tunnel` on macOS `utun` and Windows Wintun).
@@ -28,11 +28,12 @@
 - **Data plane:** Pass the raw OS TUN file descriptor (`i32`) once in `KaisenEngine::start(tun_fd)` and wrap it in `tokio::io::unix::AsyncFd`. **Never** pass individual IP packets across FFI.
 - `AsyncTun::from_raw_fd_dup` duplicates the incoming fd before taking `OwnedFd` ownership so iOS's `NEPacketTunnelFlow` descriptor is never closed prematurely.
 
-### 3. Platform TUN Framing & LocalDevVPN L3 Reflector
+### 3. Platform TUN Framing & Localhost L3 Reflector
 
 - `ios` / `macos`: 4-byte big-endian BSD `utun` address family header (`AF_INET = 2`, `AF_INET6 = 30`).
 - `android` / `linux`: 0-byte raw IP framing (`IFF_NO_PI`).
-- **L3 reflector (`crates/vpn-core/src/stack/packet.rs`):** Reflects `{198.18.0.1, 10.7.0.2} ↔ 10.7.0.1` so LocalDevVPN-style apps (e.g. AltStore/StikDebug) work drop-in on iOS alongside the secondary `10.7.0.2/24` `utun` IP.
+- **L3 reflector (`crates/vpn-core/src/stack/packet.rs`):** Reflects `{198.18.0.1, 10.7.0.2} ↔ 10.7.0.1` so on-device developer tools reach the device's own services through a real peer on iOS (`lockdownd` rejects `127.0.0.1`), alongside the secondary `10.7.0.2/24` `utun` IP.
+- **Localhost is opt-in:** `KaisenConfig.localhost_cidr = None` leaves the `Router` without a Localhost outbound, which turns off the loopback bridge, port forwards, the `kaisen.local` name, and the L3 reflector together. The shells pass the CIDR (and add the Localhost address/route to the TUN) only in Developer mode, because a loopback VPN that is on for everyone is an App Store review risk.
 
 ### 4. Loop Prevention & LAN Discovery
 

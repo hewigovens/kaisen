@@ -157,7 +157,7 @@ class KaisenVpnService : VpnService() {
             override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)
         })
         try {
-            val fd = establishTun(settings.cidr).detachFd()
+            val fd = establishTun(settings.localhostCidr).detachFd()
             // Rust duplicates fd during start. Close the Android copy on either outcome.
             ParcelFileDescriptor.adoptFd(fd).use { tunnel.start(fd) }
         } catch (error: Exception) {

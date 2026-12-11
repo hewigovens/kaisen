@@ -58,7 +58,7 @@ enum TunnelControl {
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = KaisenConstants.tunnelBundleID
             proto.serverAddress = settings.activeProxyProfile?.host
-                ?? KaisenConstants.localDevPeerAddress
+                ?? KaisenConstants.localhostPeerAddress
             proto.providerConfiguration = settings.toProviderConfiguration()
             manager.protocolConfiguration = proto
             manager.localizedDescription = "Kaisen (回線)"

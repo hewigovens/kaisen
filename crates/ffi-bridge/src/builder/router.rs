@@ -1,7 +1,7 @@
 use super::proxies::build_proxy_map;
 use super::rules::compile_rules;
 use crate::types::{non_blank, KaisenConfig, KaisenError, ProxyProfile};
-use kaisen_local_dev::{LocalDevConfig, LocalDevOutbound};
+use kaisen_localhost::{LocalhostConfig, LocalhostOutbound};
 #[cfg(feature = "native-tailscale")]
 use kaisen_tailscale_outbound::{TailscaleConfig, TailscaleOutbound};
 use kaisen_vpn_core::outbound::{DirectOutbound, Outbound, SocketProtector as CoreSocketProtector};
@@ -25,19 +25,11 @@ pub(crate) fn build_routing(
     config: &KaisenConfig,
     protector: Option<Arc<dyn CoreSocketProtector>>,
 ) -> Result<Routing, KaisenError> {
-    let local_dev_cidr: IpCidr = config
-        .local_dev_cidr
-        .parse()
-        .map_err(|e| KaisenError::invalid_config(format!("local_dev_cidr: {e}")))?;
-    let local_dev: Arc<dyn Outbound> = Arc::new(LocalDevOutbound::new(LocalDevConfig {
-        cidr: config.local_dev_cidr.clone(),
-        loopback_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
-        port_forwards: config
-            .port_forwards
-            .iter()
-            .map(|pf| (pf.virtual_port, pf.local_port))
-            .collect(),
-    }));
+    let localhost = config
+        .localhost_cidr
+        .as_deref()
+        .map(|cidr| localhost(cidr, config))
+        .transpose()?;
     let direct: Arc<dyn Outbound> = Arc::new(DirectOutbound::new(protector.clone()));
 
     let profiles = all_profiles(config);
@@ -66,13 +58,14 @@ pub(crate) fn build_routing(
         None
     };
 
+    let (localhost_cidrs, localhost) = localhost.unzip();
     let router_config = RouterConfig {
-        local_dev_cidrs: vec![local_dev_cidr],
-        local_dev_ports: config.local_dev_ports.clone(),
+        localhost_cidrs: localhost_cidrs.into_iter().collect(),
+        localhost_ports: config.localhost_ports.clone(),
         bypass_domains: config.bypass_domains.clone(),
         ..RouterConfig::default()
     };
-    let router = Router::new(router_config, local_dev, tailnet, proxy, direct).with_rules(
+    let router = Router::new(router_config, localhost, tailnet, proxy, direct).with_rules(
         rules,
         named_proxies,
         lazy_dns,
@@ -83,6 +76,25 @@ pub(crate) fn build_routing(
         #[cfg(feature = "native-tailscale")]
         tailscale,
     })
+}
+
+fn localhost(
+    cidr: &str,
+    config: &KaisenConfig,
+) -> Result<(IpCidr, Arc<dyn Outbound>), KaisenError> {
+    let parsed: IpCidr = cidr
+        .parse()
+        .map_err(|e| KaisenError::invalid_config(format!("localhost_cidr: {e}")))?;
+    let outbound = LocalhostOutbound::new(LocalhostConfig {
+        cidr: cidr.to_string(),
+        loopback_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port_forwards: config
+            .port_forwards
+            .iter()
+            .map(|pf| (pf.virtual_port, pf.local_port))
+            .collect(),
+    });
+    Ok((parsed, Arc::new(outbound)))
 }
 
 /// `proxy_profiles` plus the default and tailnet profiles when they are not already listed by name.

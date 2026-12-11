@@ -6,16 +6,18 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import java.net.InetAddress
 
-internal fun VpnService.establishTun(localDevCidr: String): ParcelFileDescriptor {
-    val (localDevAddr, localDevPrefix) = parseCidr(localDevCidr)
+internal fun VpnService.establishTun(localhostCidr: String?): ParcelFileDescriptor {
     val builder = Builder().setSession("Kaisen")
         .addAddress("198.18.0.1", 15)
         .addRoute("0.0.0.0", 0)
-        .addRoute(localDevAddr, localDevPrefix)
         .addRoute("100.64.0.0", 10)
         .addDnsServer("198.18.0.2")
         .setMtu(1500)
         .addDisallowedApplication(packageName)
+    if (localhostCidr != null) {
+        val (localhostAddr, localhostPrefix) = parseCidr(localhostCidr)
+        builder.addRoute(localhostAddr, localhostPrefix)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         builder.setMetered(false)
     }

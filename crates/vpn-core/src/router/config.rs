@@ -2,7 +2,7 @@ use super::cidr::IpCidr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteKind {
-    LocalDev,
+    Localhost,
     Tailnet,
     Proxy,
     Direct,
@@ -13,7 +13,7 @@ impl RouteKind {
     /// Display name used in traffic stats.
     pub fn label(self) -> &'static str {
         match self {
-            RouteKind::LocalDev => "LocalDev",
+            RouteKind::Localhost => "Localhost",
             RouteKind::Tailnet => "Tailnet",
             RouteKind::Proxy => "Proxy",
             RouteKind::Direct => "Direct",
@@ -24,8 +24,8 @@ impl RouteKind {
 
 #[derive(Debug, Clone)]
 pub struct RouterConfig {
-    pub local_dev_cidrs: Vec<IpCidr>,
-    pub local_dev_ports: Vec<u16>,
+    pub localhost_cidrs: Vec<IpCidr>,
+    pub localhost_ports: Vec<u16>,
     pub tailnet_cidrs: Vec<IpCidr>,
     pub tailnet_domain_suffixes: Vec<String>,
     pub direct_cidrs: Vec<IpCidr>,
@@ -35,8 +35,8 @@ pub struct RouterConfig {
 impl Default for RouterConfig {
     fn default() -> Self {
         Self {
-            local_dev_cidrs: vec!["10.7.0.0/24".parse().unwrap()],
-            local_dev_ports: Vec::new(),
+            localhost_cidrs: vec!["10.7.0.0/24".parse().unwrap()],
+            localhost_ports: Vec::new(),
             tailnet_cidrs: vec![
                 "100.64.0.0/10".parse().unwrap(),
                 "fd7a:115c:a1e0::/48".parse().unwrap(),

@@ -97,9 +97,13 @@ data class Settings(
     val bypassCN: Boolean = false,
     val bypassJP: Boolean = false,
     val rules: List<StoredRule> = emptyList(),
+    /** Reveals Localhost; while it is off the tunnel gets no Localhost CIDR or route. */
+    val developer: Boolean = false,
     @Transient val encryptedAuthKeyFallback: String? = null,
 ) {
     val proxy get() = profiles.firstOrNull { it.id == selected }
+
+    val localhostCidr get() = cidr.takeIf { developer }
 
     fun withProfile(saved: StoredProxy): Settings {
         val exists = profiles.any { it.id == saved.id }

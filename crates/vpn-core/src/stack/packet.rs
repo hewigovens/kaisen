@@ -67,28 +67,25 @@ pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
 }
 
 const DNS_HEADER_LEN: usize = 12;
-const LOCAL_DEV_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
-const LOCAL_DEV_TUNNEL_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
+const LOCALHOST_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
+const LOCALHOST_TUNNEL_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
 const TUNNEL_PRIMARY_IP: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 1);
 
-/// Fast-path L3 reflector for LocalDevVPN parity (`{198.18.0.1, 10.7.0.2} <-> 10.7.0.1`).
-///
-/// Swapping source and destination IPv4 addresses preserves 1's-complement
-/// checksums for both the IPv4 header and any TCP/UDP/QUIC/ICMP payload,
-/// allowing iOS SideStore / AltStore / StikDebug / CoreDevice RSD traffic to
-/// loop back through the `utun` interface as a real peer (`10.7.0.1`) instead
-/// of `127.0.0.1` (which iOS `lockdownd` rejects with early EOF).
-pub fn try_reflect_local_dev_packet(pkt: &[u8]) -> Option<Vec<u8>> {
+/// Reflects `{198.18.0.1, 10.7.0.2} <-> 10.7.0.1` back into the TUN, so on-device developer
+/// tools reach the device's own services through a real peer: iOS `lockdownd` rejects
+/// `127.0.0.1` with an early EOF. Swapping the IPv4 source and destination keeps the
+/// 1's-complement IPv4 and TCP/UDP/ICMP checksums valid, so nothing else is rewritten.
+pub fn try_reflect_localhost_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     if pkt.first()? >> 4 != 4 {
         return None;
     }
     let ip = Ipv4Packet::new_checked(pkt).ok()?;
     let src = ip.src_addr();
     let dst = ip.dst_addr();
-    let is_local_dev_pair = (dst == LOCAL_DEV_PEER_IP
-        && (src == TUNNEL_PRIMARY_IP || src == LOCAL_DEV_TUNNEL_IP))
-        || (src == LOCAL_DEV_PEER_IP && (dst == TUNNEL_PRIMARY_IP || dst == LOCAL_DEV_TUNNEL_IP));
-    if !is_local_dev_pair {
+    let is_localhost_pair = (dst == LOCALHOST_PEER_IP
+        && (src == TUNNEL_PRIMARY_IP || src == LOCALHOST_TUNNEL_IP))
+        || (src == LOCALHOST_PEER_IP && (dst == TUNNEL_PRIMARY_IP || dst == LOCALHOST_TUNNEL_IP));
+    if !is_localhost_pair {
         return None;
     }
 
@@ -175,7 +172,7 @@ pub(super) fn to_smol_ip(ip: IpAddr) -> IpAddress {
     }
 }
 
-fn build_ipv4_udp_packet(
+pub(super) fn build_ipv4_udp_packet(
     src_ip: Ipv4Addr,
     src_port: u16,
     dst_ip: Ipv4Addr,
@@ -310,15 +307,15 @@ mod tests {
     }
 
     #[test]
-    fn test_local_dev_l3_packet_reflection() {
-        for local_src in [TUNNEL_PRIMARY_IP, LOCAL_DEV_TUNNEL_IP] {
+    fn test_localhost_l3_packet_reflection() {
+        for local_src in [TUNNEL_PRIMARY_IP, LOCALHOST_TUNNEL_IP] {
             let raw =
-                build_ipv4_udp_packet(local_src, 51000, LOCAL_DEV_PEER_IP, 62078, b"rsd-quic");
+                build_ipv4_udp_packet(local_src, 51000, LOCALHOST_PEER_IP, 62078, b"rsd-quic");
 
-            let reflected = try_reflect_local_dev_packet(&raw).expect("expected reflection");
+            let reflected = try_reflect_localhost_packet(&raw).expect("expected reflection");
             let ip = Ipv4Packet::new_checked(&reflected).unwrap();
             assert!(ip.verify_checksum());
-            assert_eq!(ip.src_addr(), LOCAL_DEV_PEER_IP);
+            assert_eq!(ip.src_addr(), LOCALHOST_PEER_IP);
             assert_eq!(ip.dst_addr(), local_src);
 
             let udp = UdpPacket::new_checked(ip.payload()).unwrap();
@@ -331,7 +328,7 @@ mod tests {
             assert_eq!(udp.payload(), b"rsd-quic");
         }
 
-        // Non-pair 10.7.0.x traffic must NOT be reflected (handled by LocalDevOutbound).
+        // Other 10.7.0.x traffic belongs to the loopback bridge.
         let other = build_ipv4_udp_packet(
             TUNNEL_PRIMARY_IP,
             51000,
@@ -339,7 +336,7 @@ mod tests {
             8080,
             b"dev",
         );
-        assert!(try_reflect_local_dev_packet(&other).is_none());
+        assert!(try_reflect_localhost_packet(&other).is_none());
     }
 
     #[test]

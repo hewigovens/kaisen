@@ -17,8 +17,8 @@ pub(crate) fn sample_proxy(name: &str, host: &str, dialer: Option<&str>) -> Prox
 
 pub(crate) fn base_config() -> KaisenConfig {
     KaisenConfig {
-        local_dev_cidr: "10.7.0.0/24".to_string(),
-        local_dev_ports: vec![],
+        localhost_cidr: Some("10.7.0.0/24".to_string()),
+        localhost_ports: vec![],
         port_forwards: vec![PortForward {
             virtual_port: 8080,
             local_port: 8080,

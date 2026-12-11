@@ -1530,7 +1530,7 @@ name = "kaisen-ffi"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "kaisen-local-dev",
+ "kaisen-localhost",
  "kaisen-proxy",
  "kaisen-tailscale-outbound",
  "kaisen-vpn-core",
@@ -1542,7 +1542,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kaisen-local-dev"
+name = "kaisen-localhost"
 version = "0.1.0"
 dependencies = [
  "async-trait",

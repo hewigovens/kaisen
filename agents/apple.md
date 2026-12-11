@@ -3,7 +3,7 @@
 ## Targets & Layout
 
 - `ios/KaisenApp/` — Multiplatform SwiftUI app (iOS `TabView`, macOS `NavigationSplitView` + `MenuBarExtra`) in `App/`, `State/`, and `Views/{Tunnel,Settings}/`.
-- `ios/KaisenPacketTunnel/` — `NEPacketTunnelProvider` (`dev.hewig.kaisen.tunnel`). Configures `utun` with primary `198.18.0.1/15`, secondary `10.7.0.2/24` on iOS (LocalDevVPN compatibility), virtual DNS `198.18.0.2`, and LAN/multicast `excludedRoutes`.
+- `ios/KaisenPacketTunnel/` — `NEPacketTunnelProvider` (`dev.hewig.kaisen.tunnel`). Configures `utun` with primary `198.18.0.1/15`, secondary `10.7.0.2/24` on iOS (Localhost tunnel address, Developer mode only), virtual DNS `198.18.0.2`, and LAN/multicast `excludedRoutes`.
 - `ios/KaisenWidget/` — Interactive Home Screen / Desktop widget (`ToggleTunnelIntent`). Compiled with `-DKAISEN_WIDGET` and does **not** link `KaisenFFI` (keeps widget memory tiny).
 - `ios/Shared/` — Shared settings (`KaisenProfileSettings.swift` with `+Storage` / `+FFI` extensions), Keychain/App Group storage, and `TunnelControl.swift`. iCloud Sync lives in `ios/KaisenApp/State/CloudSyncManager.swift`.
 - **App Groups:** `group.dev.hewig.kaisen` on iOS, `$(TeamIdentifierPrefix)group.dev.hewig.kaisen` on macOS.
@@ -19,6 +19,7 @@
 
 ## Features & Invariants
 
+- **Developer mode:** `KaisenProfileSettings.developerMode` reveals Localhost and is the only state in which the tunnel gets the Localhost CIDR and `10.7.0.2` address.
 - **On Demand:** Synced via `NEVPNManager.isOnDemandEnabled` + trusted Wi-Fi SSID disconnect rules.
 - **iCloud Config Sync:** Mirrors non-secret settings via `NSUbiquitousKeyValueStore` and secrets (proxy passwords, Tailscale auth key) via iCloud Keychain (`kSecAttrSynchronizable`). A secret the user empties is recorded as a cleared-secret marker (`clearedSecretAccounts`) that travels in the synced envelope, so other devices delete their local copy instead of uploading it again.
 - **Widget toggle settle:** `ToggleTunnelIntent.perform()` ignores initial `.disconnected` before `.connecting` begins; `PacketTunnelProvider` reloads widget timelines *after* calling its start/stop completion handler.

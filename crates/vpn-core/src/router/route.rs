@@ -12,7 +12,9 @@ pub type Route = (RouteKind, Arc<dyn Outbound>, TargetAddr);
 
 pub struct Router {
     config: RouterConfig,
-    local_dev: Arc<dyn Outbound>,
+    /// `None` turns Localhost off: nothing routes to the loopback bridge and the tunnel loop
+    /// skips the L3 reflector.
+    localhost: Option<Arc<dyn Outbound>>,
     tailnet: Arc<dyn Outbound>,
     proxy: Arc<dyn Outbound>,
     direct: Arc<dyn Outbound>,
@@ -24,14 +26,14 @@ pub struct Router {
 impl Router {
     pub fn new(
         config: RouterConfig,
-        local_dev: Arc<dyn Outbound>,
+        localhost: Option<Arc<dyn Outbound>>,
         tailnet: Arc<dyn Outbound>,
         proxy: Arc<dyn Outbound>,
         direct: Arc<dyn Outbound>,
     ) -> Self {
         Self {
             config,
-            local_dev,
+            localhost,
             tailnet,
             proxy,
             direct,
@@ -51,6 +53,10 @@ impl Router {
         self.named_proxies = named_proxies;
         self.lazy_dns = lazy_dns;
         self
+    }
+
+    pub fn localhost_enabled(&self) -> bool {
+        self.localhost.is_some()
     }
 
     /// Classifies a destination without resolving anything: built-in routes, then compiled
@@ -79,13 +85,13 @@ impl Router {
         if let Some(kind) = self.builtin_kind(dst_ip, domain.as_deref(), dst_port) {
             let outbound = match kind {
                 RouteKind::Reject => return None,
-                RouteKind::LocalDev => &self.local_dev,
+                RouteKind::Localhost => self.localhost.as_ref()?,
                 RouteKind::Tailnet => &self.tailnet,
                 RouteKind::Direct => &self.direct,
                 RouteKind::Proxy => &self.proxy,
             };
-            // LocalDev targets the virtual address itself; its outbound maps it to loopback.
-            let target = if kind == RouteKind::LocalDev {
+            // Localhost targets the virtual address itself; its outbound maps it to loopback.
+            let target = if kind == RouteKind::Localhost {
                 TargetAddr::Ip(SocketAddr::new(dst_ip, dst_port))
             } else {
                 domain_or_ip(domain, dst_ip, dst_port)
@@ -110,7 +116,7 @@ impl Router {
         }
     }
 
-    /// Routes that always win over user rules: the virtual DNS address, LocalDev, the tailnet,
+    /// Routes that always win over user rules: the virtual DNS address, Localhost, the tailnet,
     /// and LAN ranges / bypass domains.
     fn builtin_kind(
         &self,
@@ -124,11 +130,12 @@ impl Router {
         if dst_ip == IpAddr::V4(VIRTUAL_DNS_IP) {
             return Some(RouteKind::Reject);
         }
-        // LocalDev goes first: its subnet sits inside the 10.0.0.0/8 LAN range below.
-        if any_contains(&config.local_dev_cidrs, dst_ip)
-            || config.local_dev_ports.contains(&dst_port)
+        // Localhost goes first: its subnet sits inside the 10.0.0.0/8 LAN range below.
+        if self.localhost.is_some()
+            && (any_contains(&config.localhost_cidrs, dst_ip)
+                || config.localhost_ports.contains(&dst_port))
         {
-            return Some(RouteKind::LocalDev);
+            return Some(RouteKind::Localhost);
         }
         if any_contains(&config.tailnet_cidrs, dst_ip)
             || domain.is_some_and(|d| matches_any_suffix(d, &config.tailnet_domain_suffixes))
@@ -195,7 +202,9 @@ impl Router {
     }
 
     pub fn on_network_changed(&self) {
-        self.local_dev.on_network_changed();
+        if let Some(localhost) = &self.localhost {
+            localhost.on_network_changed();
+        }
         self.tailnet.on_network_changed();
         self.proxy.on_network_changed();
         self.direct.on_network_changed();
@@ -208,7 +217,9 @@ impl Router {
     }
 
     pub async fn shutdown(&self) {
-        self.local_dev.shutdown().await;
+        if let Some(localhost) = &self.localhost {
+            localhost.shutdown().await;
+        }
         self.tailnet.shutdown().await;
         self.proxy.shutdown().await;
         self.direct.shutdown().await;

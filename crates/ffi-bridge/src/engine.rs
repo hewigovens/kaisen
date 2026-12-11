@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
-const LOCAL_DEV_HOST_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
+const LOCALHOST_BRIDGE_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
 
 struct RunningTunnel {
     shutdown_tx: watch::Sender<bool>,
@@ -70,11 +70,12 @@ impl KaisenEngine {
         let protector = protector
             .map(|p| Arc::new(FfiProtectorAdapter { inner: p }) as Arc<dyn CoreSocketProtector>);
         let routing = build_routing(&config, protector)?;
+        let dns = local_dns(routing.router.localhost_enabled());
 
         Ok(Arc::new(Self {
             runtime: Some(runtime),
             router: routing.router,
-            dns: Arc::new(local_dns()),
+            dns: Arc::new(dns),
             stats: Arc::new(CoreTunnelStats::default()),
             #[cfg(feature = "native-tailscale")]
             tailscale: routing.tailscale,
@@ -247,11 +248,12 @@ impl KaisenEngine {
     }
 }
 
-/// Answers the names the app advertises for the local-dev bridge; everything else gets a fake IP.
-fn local_dns() -> DnsDispatcher {
-    let local_hosts = ["localdev", "kaisen.local"]
+/// Answers `kaisen.local` with the loopback bridge while it is on; everything else gets a
+/// fake IP.
+fn local_dns(localhost: bool) -> DnsDispatcher {
+    let local_hosts = localhost
+        .then(|| ("kaisen.local".to_string(), LOCALHOST_BRIDGE_IP))
         .into_iter()
-        .map(|host| (host.to_string(), LOCAL_DEV_HOST_IP))
         .collect();
     DnsDispatcher::new(Arc::new(FakeIpPool::default()), local_hosts)
 }
@@ -326,7 +328,7 @@ mod tests {
         });
         let router = Arc::new(Router::new(
             RouterConfig::default(),
-            Arc::clone(&spy),
+            Some(Arc::clone(&spy)),
             Arc::clone(&spy),
             Arc::clone(&spy),
             spy,

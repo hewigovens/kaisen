@@ -221,7 +221,7 @@ struct NativeTailscaleSettings: Codable, Equatable {
 }
 
 struct KaisenProfileSettings: Codable, Equatable {
-    var localDevCidr: String
+    var localhostCidr: String
     var portForwards: [StoredPortForward]
     var nativeTailscale: NativeTailscaleSettings
     var proxyProfiles: [StoredProxyProfile]
@@ -232,9 +232,12 @@ struct KaisenProfileSettings: Codable, Equatable {
     var customRules: [StoredRoutingRule]
     var connectOnDemand: Bool
     var trustedSSIDs: [String]
+    /// Reveals Localhost; while it is off the tunnel runs without the loopback bridge and its
+    /// addresses.
+    var developerMode: Bool
 
     init(
-        localDevCidr: String,
+        localhostCidr: String,
         portForwards: [StoredPortForward],
         nativeTailscale: NativeTailscaleSettings,
         proxyProfiles: [StoredProxyProfile],
@@ -244,9 +247,10 @@ struct KaisenProfileSettings: Codable, Equatable {
         bypassJP: Bool = false,
         customRules: [StoredRoutingRule] = [],
         connectOnDemand: Bool = false,
-        trustedSSIDs: [String] = []
+        trustedSSIDs: [String] = [],
+        developerMode: Bool = false
     ) {
-        self.localDevCidr = localDevCidr
+        self.localhostCidr = localhostCidr
         self.portForwards = portForwards
         self.nativeTailscale = nativeTailscale
         self.proxyProfiles = proxyProfiles
@@ -257,11 +261,12 @@ struct KaisenProfileSettings: Codable, Equatable {
         self.customRules = customRules
         self.connectOnDemand = connectOnDemand
         self.trustedSSIDs = trustedSSIDs
+        self.developerMode = developerMode
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        localDevCidr = try c.decodeIfPresent(String.self, forKey: .localDevCidr) ?? "10.7.0.0/24"
+        localhostCidr = try c.decodeIfPresent(String.self, forKey: .localhostCidr) ?? "10.7.0.0/24"
         portForwards = try c.decodeIfPresent([StoredPortForward].self, forKey: .portForwards) ?? []
         nativeTailscale = try c.decodeIfPresent(NativeTailscaleSettings.self, forKey: .nativeTailscale) ?? .default
         proxyProfiles = try c.decodeIfPresent([StoredProxyProfile].self, forKey: .proxyProfiles) ?? []
@@ -272,6 +277,7 @@ struct KaisenProfileSettings: Codable, Equatable {
         customRules = try c.decodeIfPresent([StoredRoutingRule].self, forKey: .customRules) ?? []
         connectOnDemand = try c.decodeIfPresent(Bool.self, forKey: .connectOnDemand) ?? false
         trustedSSIDs = try c.decodeIfPresent([String].self, forKey: .trustedSSIDs) ?? []
+        developerMode = try c.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
     }
 
     var activeProxyProfile: StoredProxyProfile? {
@@ -315,7 +321,7 @@ struct KaisenProfileSettings: Codable, Equatable {
     }
 
     static let `default` = KaisenProfileSettings(
-        localDevCidr: "10.7.0.0/24",
+        localhostCidr: "10.7.0.0/24",
         portForwards: [],
         nativeTailscale: .default,
         proxyProfiles: [],

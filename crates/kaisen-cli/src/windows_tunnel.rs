@@ -95,7 +95,7 @@ fn configure_adapter(adapter: &wintun::Adapter) -> Result<(), Box<dyn std::error
         adapter.set_dns_servers(&[IpAddr::V4(Ipv4Addr::new(198, 18, 0, 2))])?;
     }
 
-    // Route 10.7.0.0/24 (local-dev loopback bridge) into Kaisen adapter by interface index.
+    // The loopback bridge subnet needs its own route into the adapter.
     if let Ok(if_idx) = adapter.get_adapter_index() {
         let route_exe = env::var("SystemRoot")
             .map(|root| format!(r"{root}\System32\route.exe"))

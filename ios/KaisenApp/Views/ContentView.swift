@@ -88,8 +88,6 @@ struct ContentView: View {
                     .tag(MacSidebarItem.rules)
                 sidebarRow("Tailscale", icon: "point.3.connected.trianglepath.dotted", color: .indigo)
                     .tag(MacSidebarItem.tailscale)
-                sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
-                    .tag(MacSidebarItem.localhost)
                 sidebarRow("Bypass Domains", icon: "arrow.triangle.branch", color: .green)
                     .tag(MacSidebarItem.bypassDomains)
             }
@@ -99,6 +97,13 @@ struct ContentView: View {
                     .tag(MacSidebarItem.traffic)
                 sidebarRow("Debug Logs", icon: "terminal", color: .gray)
                     .tag(MacSidebarItem.logs)
+            }
+
+            if manager.settings.developerMode {
+                Section("Developer") {
+                    sidebarRow("Localhost", icon: "hammer.fill", color: .orange)
+                        .tag(MacSidebarItem.localhost)
+                }
             }
         }
         .listStyle(.sidebar)
@@ -115,6 +120,13 @@ struct ContentView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .contextMenu { Toggle("Developer Mode", isOn: $manager.settings.developerMode) }
+        }
+        .onChange(of: manager.settings.developerMode) { _, enabled in
+            if !enabled, selection == .localhost {
+                selection = .tunnel
+            }
         }
     }
 

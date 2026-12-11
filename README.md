@@ -6,7 +6,7 @@ A lightweight, pure-Rust all-in-one VPN for **iOS** (`NEPacketTunnelProvider`), 
 
 Mobile OSes allow only a single active personal VPN tunnel at a time. **Kaisen** unifies everyday developer networking tools inside one TUN interface backed by a userspace `smoltcp` stack:
 
-1. **Localhost Loopback Bridge** — Routes a virtual subnet (default `10.7.0.0/24`) to `127.0.0.1:<port>` with optional port remapping for on-device iOS/Android debugging.
+1. **Localhost Loopback Bridge** — Routes a virtual subnet (default `10.7.0.0/24`) to `127.0.0.1:<port>` with optional port remapping for on-device iOS/Android debugging. Off by default; available in Developer mode.
 2. **Native Tailscale (`tailscale-rs`)** — Joins your Tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) directly in userspace, with device-specific hostnames (`kaisen-<device>`) and Tailnet Lock unsigned-node detection.
 3. **HTTP/2 Native Proxy, Chaining & DoH** — Multiplexed RFC 9110 §9.3.6 `CONNECT` over TLS + ALPN `h2` (`tokio-rustls` + `h2`) with multiple named profiles, N-hop proxy-to-proxy chaining (`Relay Proxy`), optional per-proxy RFC 8484 DNS-over-HTTPS (`DoH URL`), and live in-app proxy validation.
 4. **Fast Rule Engine & Compact GeoIP (`KGEO`)** — Ordered `Domain Exact`, `Domain Suffix`, `IP CIDR`, and `GeoIP` rules routing to `Direct`, `Tailnet`, `Proxy`, or `Reject`, with one-tap `Bypass China (CN)` / `Bypass Japan (JP)` presets backed by a ~150 KB binary GeoIP table.
@@ -19,7 +19,7 @@ OS TUN (utun on iOS/macOS, tun on Android, Wintun on Windows)
    │  PacketDevice trait (AsyncFd on Unix, cancel-safe ring reader on Windows)
    ▼
 crates/vpn-core       smoltcp TCP stack, Fake-IP DNS (198.18.0.2), rule engine + KGEO GeoIP
-   ├── crates/local-dev           10.7.0.0/24 -> 127.0.0.1:<port>
+   ├── crates/localhost           10.7.0.0/24 -> 127.0.0.1:<port>
    ├── crates/tailscale-outbound  pure-Rust tailscale-rs (feature: native-tailscale)
    └── crates/proxy               multiplexed HTTP/2 & HTTP/3 (QUIC) CONNECT pools, chaining & DoH
    │
@@ -44,7 +44,7 @@ kaisen/
 ├── crates/
 │   ├── vpn-core/               # smoltcp stack, Fake-IP DNS, rule engine + GeoIP, router, TUN
 │   ├── proxy/                  # HTTP/2 & HTTP/3 (QUIC) CONNECT proxy client, chaining & RFC 8484 DoH
-│   ├── local-dev/              # Localhost loopback & port-forward outbound
+│   ├── localhost/              # Localhost loopback & port-forward outbound
 │   ├── tailscale-outbound/     # Native tailscale-rs outbound (optional feature)
 │   ├── ffi-bridge/             # UniFFI bindings, KaisenEngine, proxy validator, ring-buffer logs
 │   └── kaisen-cli/             # `kaisen` CLI (probe-proxy, probe-doh, probe-tailscale, tunnel)

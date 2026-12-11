@@ -44,7 +44,7 @@ impl VirtualTunDevice {
         }
     }
 
-    /// Queue a non-TCP reply (DNS, UDP relay, LocalDev reflection) on its own queue
+    /// Queue a non-TCP reply (DNS, UDP relay, Localhost reflection) on its own queue
     /// so TCP TX backpressure never drops DNS/UDP replies.
     pub fn push_tx(&mut self, pkt: Vec<u8>) {
         if self.priority_tx_queue.len() < MAX_PRIORITY_TX_PACKETS {

@@ -8,10 +8,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::debug;
 
-pub const DEFAULT_LOCAL_DEV_CIDR: &str = "10.7.0.0/24";
+pub const DEFAULT_LOCALHOST_CIDR: &str = "10.7.0.0/24";
 
 #[derive(Debug, Clone)]
-pub struct LocalDevConfig {
+pub struct LocalhostConfig {
     /// Virtual subnet intercepted for local loopback bridging (e.g., `10.7.0.0/24`).
     pub cidr: String,
     /// Local loopback IP to bridge connections to (defaults to `127.0.0.1`).
@@ -20,10 +20,10 @@ pub struct LocalDevConfig {
     pub port_forwards: HashMap<u16, u16>,
 }
 
-impl Default for LocalDevConfig {
+impl Default for LocalhostConfig {
     fn default() -> Self {
         Self {
-            cidr: DEFAULT_LOCAL_DEV_CIDR.to_string(),
+            cidr: DEFAULT_LOCALHOST_CIDR.to_string(),
             loopback_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port_forwards: HashMap::new(),
         }
@@ -31,15 +31,15 @@ impl Default for LocalDevConfig {
 }
 
 /// Outbound implementing local loopback bridging (`10.7.0.0/24` -> `127.0.0.1:<port>`).
-pub struct LocalDevOutbound {
+pub struct LocalhostOutbound {
     name: String,
-    config: LocalDevConfig,
+    config: LocalhostConfig,
 }
 
-impl LocalDevOutbound {
-    pub fn new(config: LocalDevConfig) -> Self {
+impl LocalhostOutbound {
+    pub fn new(config: LocalhostConfig) -> Self {
         Self {
-            name: "local-dev".to_string(),
+            name: "localhost".to_string(),
             config,
         }
     }
@@ -57,14 +57,14 @@ impl LocalDevOutbound {
 }
 
 #[async_trait]
-impl Outbound for LocalDevOutbound {
+impl Outbound for LocalhostOutbound {
     fn name(&self) -> &str {
         &self.name
     }
 
     async fn dial_tcp(&self, target: TargetAddr) -> io::Result<Box<dyn AsyncReadWrite>> {
         let local_addr = self.resolve_local_addr(&target);
-        debug!(%target, %local_addr, "local-dev bridging TCP to loopback");
+        debug!(%target, %local_addr, "localhost bridging TCP to loopback");
         let stream = TcpStream::connect(local_addr).await?;
         let _ = stream.set_nodelay(true);
         Ok(Box::new(stream))
@@ -72,7 +72,7 @@ impl Outbound for LocalDevOutbound {
 
     async fn dial_udp(&self, target: TargetAddr) -> io::Result<Box<dyn UdpSocketLike>> {
         let local_addr = self.resolve_local_addr(&target);
-        debug!(%target, %local_addr, "local-dev bridging UDP to loopback");
+        debug!(%target, %local_addr, "localhost bridging UDP to loopback");
         let bind_addr: SocketAddr = match local_addr {
             SocketAddr::V4(_) => "127.0.0.1:0".parse().unwrap(),
             SocketAddr::V6(_) => "[::1]:0".parse().unwrap(),
@@ -90,7 +90,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    async fn test_local_dev_port_forward_and_loopback_bridge() {
+    async fn test_localhost_port_forward_and_loopback_bridge() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let actual_port = listener.local_addr().unwrap().port();
 
@@ -101,9 +101,9 @@ mod tests {
             sock.write_all(&buf[..n]).await.unwrap();
         });
 
-        let mut cfg = LocalDevConfig::default();
+        let mut cfg = LocalhostConfig::default();
         cfg.port_forwards.insert(8080, actual_port);
-        let outbound = LocalDevOutbound::new(cfg);
+        let outbound = LocalhostOutbound::new(cfg);
 
         let mut stream = outbound
             .dial_tcp(TargetAddr::Ip("10.7.0.1:8080".parse().unwrap()))
@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_local_dev_udp_port_forward_and_loopback_bridge() {
+    async fn test_localhost_udp_port_forward_and_loopback_bridge() {
         let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let actual_port = echo.local_addr().unwrap().port();
 
@@ -128,9 +128,9 @@ mod tests {
             }
         });
 
-        let mut cfg = LocalDevConfig::default();
+        let mut cfg = LocalhostConfig::default();
         cfg.port_forwards.insert(9090, actual_port);
-        let outbound = LocalDevOutbound::new(cfg);
+        let outbound = LocalhostOutbound::new(cfg);
 
         let virtual_target = TargetAddr::Ip("10.7.0.1:9090".parse().unwrap());
         let sock = outbound.dial_udp(virtual_target.clone()).await.unwrap();

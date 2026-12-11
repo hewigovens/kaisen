@@ -1,7 +1,7 @@
 use super::device::{VirtualTunDevice, MTU};
 use super::packet::{
     parse_tcp_syn, parse_udp_packet, try_handle_dns_udp_packet_with_domain,
-    try_reflect_local_dev_packet,
+    try_reflect_localhost_packet,
 };
 use super::stats::TunnelStats;
 use super::tcp::{BridgeToStack, TcpRelay};
@@ -41,6 +41,7 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
         SmolInstant::from_millis(start.elapsed().as_millis() as i64)
     };
 
+    let reflect_localhost = router.localhost_enabled();
     let mut device = VirtualTunDevice::new();
     let mut iface = new_interface(&mut device, now_smol(start_instant));
 
@@ -83,7 +84,15 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
             }
             first = tun.read_packet(&mut read_scratch) => {
                 let mut ingest = |pkt| {
-                    dispatch_inbound(pkt, &mut device, &mut tcp_relay, &mut udp_relay, &dns, &stats)
+                    dispatch_inbound(
+                        pkt,
+                        &mut device,
+                        &mut tcp_relay,
+                        &mut udp_relay,
+                        &dns,
+                        &stats,
+                        reflect_localhost,
+                    )
                 };
                 had_rx_packet |= ingest(first.map_err(tun_read_failed)?);
                 for _ in 1..RX_BATCH {
@@ -185,7 +194,7 @@ fn tun_read_failed(err: io::Error) -> io::Error {
 }
 
 /// Handles one packet read from the TUN. Returns whether it was handed to smoltcp, which then
-/// needs a poll; DNS, LocalDev reflection and UDP are answered or relayed without it.
+/// needs a poll; DNS, Localhost reflection and UDP are answered or relayed without it.
 fn dispatch_inbound(
     pkt: Vec<u8>,
     device: &mut VirtualTunDevice,
@@ -193,6 +202,7 @@ fn dispatch_inbound(
     udp_relay: &mut UdpRelay,
     dns: &DnsDispatcher,
     stats: &TunnelStats,
+    reflect_localhost: bool,
 ) -> bool {
     stats
         .bytes_tx
@@ -207,9 +217,11 @@ fn dispatch_inbound(
         return false;
     }
 
-    if let Some(reflected) = try_reflect_local_dev_packet(&pkt) {
-        device.push_tx(reflected);
-        return false;
+    if reflect_localhost {
+        if let Some(reflected) = try_reflect_localhost_packet(&pkt) {
+            device.push_tx(reflected);
+            return false;
+        }
     }
 
     if let Some((udp_flow, udp_payload)) = parse_udp_packet(&pkt) {
@@ -269,11 +281,13 @@ mod tests {
     use crate::dns::FakeIpPool;
     use crate::outbound::{AsyncReadWrite, DirectOutbound, Outbound, TargetAddr};
     use crate::router::RouterConfig;
+    use crate::stack::packet::build_ipv4_udp_packet;
     use crate::stack::tcp::MAX_TCP_SESSIONS;
     use async_trait::async_trait;
     use smoltcp::socket::tcp::{self, State as TcpState};
-    use smoltcp::wire::IpEndpoint;
+    use smoltcp::wire::{IpEndpoint, Ipv4Packet};
     use std::collections::HashMap;
+    use std::net::Ipv4Addr;
     use tokio::sync::Mutex;
 
     struct TestChannelTun {
@@ -353,7 +367,7 @@ mod tests {
         let idle: Arc<dyn Outbound> = Arc::new(IdleHoldOutbound);
         let router = Arc::new(Router::new(
             RouterConfig::default(),
-            Arc::clone(&direct),
+            Some(Arc::clone(&direct)),
             Arc::clone(&direct),
             idle,
             direct,
@@ -444,5 +458,63 @@ mod tests {
 
         let _ = shutdown_tx.send(true);
         let _ = tunnel_task.await;
+    }
+
+    async fn send_localhost_peer_packet(localhost: Option<Arc<dyn Outbound>>) -> Option<Vec<u8>> {
+        let (c2t_tx, c2t_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (t2c_tx, mut t2c_rx) = mpsc::channel::<Vec<u8>>(8);
+        let idle: Arc<dyn Outbound> = Arc::new(IdleHoldOutbound);
+        let router = Arc::new(Router::new(
+            RouterConfig::default(),
+            localhost,
+            Arc::clone(&idle),
+            Arc::clone(&idle),
+            idle,
+        ));
+        let dns = Arc::new(DnsDispatcher::new(
+            Arc::new(FakeIpPool::default()),
+            HashMap::new(),
+        ));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let tunnel_task = tokio::spawn(run_tunnel_loop(
+            TestChannelTun {
+                rx: Mutex::new(c2t_rx),
+                tx: t2c_tx,
+            },
+            router,
+            dns,
+            Arc::new(TunnelStats::default()),
+            shutdown_rx,
+        ));
+
+        let peer_packet = build_ipv4_udp_packet(
+            Ipv4Addr::new(198, 18, 0, 1),
+            51000,
+            Ipv4Addr::new(10, 7, 0, 1),
+            62078,
+            b"rsd-quic",
+        );
+        c2t_tx.send(peer_packet).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_millis(300), t2c_rx.recv())
+            .await
+            .ok()
+            .flatten();
+
+        let _ = shutdown_tx.send(true);
+        let _ = tunnel_task.await;
+        reply
+    }
+
+    #[tokio::test]
+    async fn test_localhost_reflection_needs_localhost_outbound() {
+        let idle: Arc<dyn Outbound> = Arc::new(IdleHoldOutbound);
+        let reflected = send_localhost_peer_packet(Some(idle))
+            .await
+            .expect("expected reflection");
+        let ip = Ipv4Packet::new_checked(&reflected).unwrap();
+        assert_eq!(ip.src_addr(), Ipv4Addr::new(10, 7, 0, 1));
+        assert_eq!(ip.dst_addr(), Ipv4Addr::new(198, 18, 0, 1));
+
+        assert!(send_localhost_peer_packet(None).await.is_none());
     }
 }

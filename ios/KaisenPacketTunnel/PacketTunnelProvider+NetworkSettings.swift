@@ -1,21 +1,26 @@
 import NetworkExtension
 
 extension PacketTunnelProvider {
-    func buildNetworkSettings() -> NEPacketTunnelNetworkSettings {
+    func buildNetworkSettings(localhost: Bool) -> NEPacketTunnelNetworkSettings {
         let tunnelSettings = NEPacketTunnelNetworkSettings(
-            tunnelRemoteAddress: KaisenConstants.localDevPeerAddress
+            tunnelRemoteAddress: KaisenConstants.localhostPeerAddress
         )
         tunnelSettings.mtu = 1500
 
-        let ipv4 = NEIPv4Settings(
-            addresses: [KaisenConstants.tunnelIPv4Address, KaisenConstants.localDevTunnelAddress],
-            subnetMasks: [KaisenConstants.tunnelIPv4SubnetMask, "255.255.255.0"]
-        )
-        ipv4.includedRoutes = [
+        var addresses = [KaisenConstants.tunnelIPv4Address]
+        var subnetMasks = [KaisenConstants.tunnelIPv4SubnetMask]
+        var includedRoutes = [
             NEIPv4Route.default(),
-            NEIPv4Route(destinationAddress: "10.7.0.0", subnetMask: "255.255.255.0"),
             NEIPv4Route(destinationAddress: "100.64.0.0", subnetMask: "255.192.0.0"),
         ]
+        if localhost {
+            // On-device developer tools look for this secondary address on the utun.
+            addresses.append(KaisenConstants.localhostTunnelAddress)
+            subnetMasks.append("255.255.255.0")
+            includedRoutes.append(NEIPv4Route(destinationAddress: "10.7.0.0", subnetMask: "255.255.255.0"))
+        }
+        let ipv4 = NEIPv4Settings(addresses: addresses, subnetMasks: subnetMasks)
+        ipv4.includedRoutes = includedRoutes
         ipv4.excludedRoutes = [
             NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
             NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),

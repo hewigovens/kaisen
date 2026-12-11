@@ -221,7 +221,7 @@ mod tests {
         // Route everything through DirectOutbound so UDP relays to our local echo socket.
         let router = Arc::new(Router::new(
             RouterConfig::default(),
-            Arc::clone(&stub),
+            Some(Arc::clone(&stub)),
             Arc::clone(&stub),
             Arc::clone(&direct),
             Arc::clone(&direct),
@@ -259,7 +259,7 @@ mod tests {
         let stub: Arc<dyn Outbound> = Arc::new(TcpOnlyStub);
         let router = Arc::new(Router::new(
             RouterConfig::default(),
-            Arc::clone(&stub),
+            Some(Arc::clone(&stub)),
             Arc::clone(&stub),
             Arc::clone(&stub),
             Arc::clone(&stub),
