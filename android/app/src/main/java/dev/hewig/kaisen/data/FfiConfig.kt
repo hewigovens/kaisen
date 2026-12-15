@@ -16,7 +16,7 @@ fun Settings.config(context: Context): KaisenConfig {
     val nameById = validProfiles.uniqueFfiNames()
 
     return KaisenConfig(
-        localhostCidr = localhostCidr,
+        localhostCidr = cidr,
         localhostPorts = emptyList(),
         portForwards = forwards.map { PortForward(it.virtual.toUShort(), it.local.toUShort()) },
         tailnetProxy = validProfiles.firstOrNull { it.id == tailscaleProxyId }?.profile(nameById),

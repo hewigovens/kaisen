@@ -121,14 +121,12 @@ fun TunnelTab(
     }
 
     Section("Active routing") {
-        routes.localhostCidr?.let { cidr ->
-            DetailRow(
-                iconRes = R.drawable.ic_route_localhost,
-                badgeColor = Color(0xFFEA580C),
-                label = "Localhost",
-                value = cidr,
-            )
-        }
+        DetailRow(
+            iconRes = R.drawable.ic_route_localhost,
+            badgeColor = Color(0xFFEA580C),
+            label = "Localhost",
+            value = routes.cidr,
+        )
         DetailRow(
             iconRes = R.drawable.ic_route_tailscale,
             badgeColor = Color(0xFF4F46E5),

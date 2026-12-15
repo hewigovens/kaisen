@@ -33,7 +33,7 @@
 - `ios` / `macos`: 4-byte big-endian BSD `utun` address family header (`AF_INET = 2`, `AF_INET6 = 30`).
 - `android` / `linux`: 0-byte raw IP framing (`IFF_NO_PI`).
 - **L3 reflector (`crates/vpn-core/src/stack/packet.rs`):** Reflects `{198.18.0.1, 10.7.0.2} ↔ 10.7.0.1` so on-device developer tools reach the device's own services through a real peer on iOS (`lockdownd` rejects `127.0.0.1`), alongside the secondary `10.7.0.2/24` `utun` IP.
-- **Localhost is opt-in:** `KaisenConfig.localhost_cidr = None` leaves the `Router` without a Localhost outbound, which turns off the loopback bridge, port forwards, the `kaisen.local` name, and the L3 reflector together. The shells pass the CIDR (and add the Localhost address/route to the TUN) only in Developer mode, because a loopback VPN that is on for everyone is an App Store review risk.
+- **Localhost is opt-in:** `KaisenConfig.localhost_cidr = None` leaves the `Router` without a Localhost outbound, which turns off the loopback bridge, port forwards, the `kaisen.local` name, and the L3 reflector together. iOS passes the CIDR (and adds the Localhost address to the TUN) only in Developer mode, because a loopback VPN that is on for everyone is an App Store review risk; Android always passes it, and the macOS app never does.
 
 ### 4. Loop Prevention & LAN Discovery
 
