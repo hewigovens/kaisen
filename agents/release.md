@@ -20,3 +20,7 @@ Load this guide only when bumping versions, uploading to TestFlight / App Store 
   2. Run `./scripts/build-android.sh`.
   3. Run `cd android && ./gradlew assembleRelease`.
   4. Publish the signed `arm64-v8a` APK (`kaisen-<version>-b<build>-arm64.apk`) on a GitHub Release when requested.
+- **In-app updates:** Installed apps offer the highest `<build>` among the stable releases in the 10 newest GitHub Releases (pre-releases count toward the 10), so publishing a release ships it to users.
+  - Keep the asset name exactly as above, with `<build>` equal to the APK's `versionCode`; other names are never offered, and an APK whose `versionCode` differs is refused.
+  - Sign with the same key as earlier builds, or Android rejects the update.
+  - Mark a release as pre-release to keep it out of in-app updates.

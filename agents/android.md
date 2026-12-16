@@ -5,6 +5,7 @@
 - `android/app/src/main/java/dev/hewig/kaisen/data/` — `Settings.kt` (JSON + `SecretBox` encryption) and UniFFI mapping (`FfiConfig.kt`).
 - `android/app/src/main/java/dev/hewig/kaisen/vpn/` — `KaisenVpnService` (Always-On VPN detection, `SocketProtector` → `VpnService.protect(fd)`) and `TunInterface.kt` (`VpnService.Builder`, LAN/multicast route exclusions on Android 13+).
 - `android/app/src/main/java/dev/hewig/kaisen/ui/` — Jetpack Compose tabs (`TunnelTab.kt`, `SettingsTab.kt` + `Settings*Section.kt`, `ProxyEditorDialog.kt`, traffic/logs views).
+- `android/app/src/main/java/dev/hewig/kaisen/update/` — Self-update from GitHub Releases: `Release.kt` (picks the newest stable APK), `Updater.kt` (check, download, verify, install through `PackageInstaller`, reconnect after the app is replaced; state changes on the main thread only), `UpdateReceiver.kt`. Disabled in debug builds, whose signing key never matches a release.
 - `android/app/src/main/java/dev/hewig/kaisen/widget/` — Home-screen widget (`KaisenWidgetProvider`).
 - `android/uniffi.toml` — UniFFI 0.33 table format:
   ```toml
@@ -23,6 +24,9 @@
 ```bash
 # Rebuild arm64-v8a .so and Kotlin bindings (required after Rust FFI changes)
 ./scripts/build-android.sh
+
+# Unit tests
+cd android && ./gradlew testDebugUnitTest
 
 # Build Debug / Release APK
 cd android && ./gradlew assembleDebug

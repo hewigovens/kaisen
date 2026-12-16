@@ -23,14 +23,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.hewig.kaisen.data.Settings
 import dev.hewig.kaisen.ui.DebugLogsScreen
 import dev.hewig.kaisen.ui.SettingsTab
 import dev.hewig.kaisen.ui.TrafficDetailsScreen
 import dev.hewig.kaisen.ui.TunnelTab
+import dev.hewig.kaisen.update.UpdateState
+import dev.hewig.kaisen.update.Updater
 import dev.hewig.kaisen.vpn.KaisenVpnService
 import dev.hewig.kaisen.widget.KaisenWidgetProvider
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -86,6 +92,19 @@ class MainActivity : ComponentActivity() {
         KaisenWidgetProvider.updateAll(this)
         handleConnectIntent(intent)
         setContent { KaisenTheme { Content() } }
+        lifecycleScope.launch {
+            // Android blocks activity starts from the background, so the dialog waits for this one.
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Updater.state.collect {
+                    if (it is UpdateState.Installing && !it.dialogShown) Updater.showDialog(this@MainActivity)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Updater.checkIfDue(this)
     }
 
     @Composable

@@ -46,7 +46,10 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     sourceSets["main"].assets.srcDir("../../assets")
 }
 
@@ -68,4 +71,5 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("net.java.dev.jna:jna:5.17.0@aar")
+    testImplementation("junit:junit:4.13.2")
 }

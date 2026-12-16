@@ -40,6 +40,7 @@ fun TunnelTab(
     val clipboard = LocalClipboardManager.current
     var pickingProxy by remember { mutableStateOf(false) }
 
+    UpdateBanner()
     Section("Connection") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(

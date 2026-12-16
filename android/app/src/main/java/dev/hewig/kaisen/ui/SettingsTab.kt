@@ -1,6 +1,5 @@
 package dev.hewig.kaisen.ui
 
-import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,10 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import dev.hewig.kaisen.BuildConfig
 import dev.hewig.kaisen.data.Settings
+import dev.hewig.kaisen.update.Updater
 
 @Composable
 fun SettingsTab(
@@ -29,29 +28,16 @@ fun SettingsTab(
     Section("Diagnostics") {
         TextButton(onClick = onOpenLogs) { Text("Debug logs") }
     }
+    if (Updater.enabled) UpdateSection()
     AboutSection()
 }
 
 @Composable
 private fun AboutSection() {
-    val context = LocalContext.current
-    val versionLabel = remember(context) {
-        runCatching {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            val name = info.versionName ?: "0.1.0"
-            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                info.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                info.versionCode.toLong()
-            }
-            "$name ($code)"
-        }.getOrDefault("0.1.0")
-    }
     Section("About") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Version")
-            Text(versionLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Virtual DNS")
