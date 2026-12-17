@@ -109,12 +109,20 @@ data class Settings(
         )
     }
 
-    fun withoutProfile(id: String): Settings = copy(
-        profiles = profiles
-            .filterNot { it.id == id }
-            .map { if (it.dialerProxyId == id) it.copy(dialerProxyId = null) else it },
-        selected = selected.takeUnless { it == id },
-    )
+    fun withoutProfile(id: String): Settings =
+        copy(profiles = profiles.filterNot { it.id == id }).withoutDanglingReferences()
+
+    /** Routing already treats a reference to a missing profile as unset; this stops storing it. */
+    internal fun withoutDanglingReferences(): Settings {
+        val ids = profiles.mapTo(mutableSetOf()) { it.id }
+        fun String?.ifPresent() = takeIf { it in ids }
+        return copy(
+            profiles = profiles.map { it.copy(dialerProxyId = it.dialerProxyId.ifPresent()) },
+            selected = selected.ifPresent(),
+            tailscaleProxyId = tailscaleProxyId.ifPresent(),
+            rules = rules.map { it.copy(targetProxyId = it.targetProxyId.ifPresent()) },
+        )
+    }
 
     fun save(context: Context) {
         val encoded = json.encodeToString(withEncryptedSecrets())
@@ -162,7 +170,7 @@ data class Settings(
         fun load(context: Context): Settings {
             val raw = prefs(context).getString(KEY, null) ?: return Settings()
             val stored = runCatching { json.decodeFromString<Settings>(raw) }.getOrNull() ?: return Settings()
-            return stored.withDecryptedSecrets()
+            return stored.withDecryptedSecrets().withoutDanglingReferences()
         }
     }
 }

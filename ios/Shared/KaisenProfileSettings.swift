@@ -327,6 +327,14 @@ struct KaisenProfileSettings: Codable, Equatable {
                 proxyProfiles[idx].dialerProxyID = nil
             }
         }
+        for idx in customRules.indices {
+            if let target = customRules[idx].targetProxyID, ids.contains(target) {
+                customRules[idx].targetProxyID = nil
+            }
+        }
+        if let transport = nativeTailscale.proxyProfileID, ids.contains(transport) {
+            nativeTailscale.proxyProfileID = nil
+        }
         return wasSelected
     }
 
