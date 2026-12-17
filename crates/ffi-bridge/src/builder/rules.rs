@@ -1,4 +1,5 @@
-use crate::types::{non_blank, KaisenError, RoutingRuleConfig, RuleActionKind, RuleKind};
+use crate::types::{non_blank, KaisenError, RoutingRuleConfig};
+use kaisen_settings::{RuleActionKind, RuleKind};
 use kaisen_vpn_core::outbound::Outbound;
 use kaisen_vpn_core::router::IpCidr;
 use kaisen_vpn_core::rules::{

@@ -1,4 +1,5 @@
 use kaisen_proxy::ProxyProtocol;
+use kaisen_settings::{PortForward, RuleActionKind, RuleKind};
 use kaisen_vpn_core::outbound::SocketProtector as CoreSocketProtector;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -49,7 +50,7 @@ pub struct ProxyProfile {
     pub doh_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum RuleKind {
     DomainExact,
     DomainSuffix,
@@ -57,7 +58,7 @@ pub enum RuleKind {
     GeoIp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum RuleActionKind {
     Direct,
     Tailnet,
@@ -75,7 +76,7 @@ pub struct RoutingRuleConfig {
     pub target_proxy: Option<String>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[uniffi::remote(Record)]
 pub struct PortForward {
     pub virtual_port: u16,
     pub local_port: u16,

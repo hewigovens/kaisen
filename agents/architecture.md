@@ -7,6 +7,7 @@
 - `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
 - `crates/localhost` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
+- `crates/settings` — Settings shared between devices (`model.rs`), the encrypted file that carries them (`file.rs`: a random file key encrypts the payload with ChaCha20-Poly1305, and each unlock slot, a passphrase via Argon2id or a passkey via the PRF extension, wraps that key), and the sync rules (`sync.rs`). No app UI uses it yet.
 - `crates/ffi-bridge` — UniFFI 0.33 exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `ProxyProtocol`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`), `start_with_device` for non-fd TUNs, and `uniffi-bindgen` behind `--features bindgen-cli`.
 - `crates/kaisen-cli` — Developer CLI (`probe-proxy [--h3]`, `probe-doh`, `probe-tailscale`, `tunnel` on macOS `utun` and Windows Wintun).
 
@@ -57,6 +58,23 @@
 ### 7. Unified `Outbound` Trait
 
 - All egress transports implement `Outbound` (`crates/vpn-core/src/outbound/`) so `Router` and `smoltcp` stay transport-agnostic.
+
+### 8. Encrypted Settings File
+
+- Treat the storage as hostile: it can read, keep, alter, and put back any copy of the file. Check a file against `settings_file_max_bytes()` before reading it into memory.
+- Creating a file or unlocking one by passphrase takes 64 MiB (Argon2id), so do it in the app, never in the iOS tunnel extension.
+- Sync through `sync_settings_file` with the file as it is now; never keep an unlocked file around to write later. There are no clocks and no merging: a device writes its settings only if the file's have not changed since its last sync, and otherwise adopts the file's, dropping what it edited meanwhile. Letting the later edit win would let an offline device put back a password or key that another device changed or withdrew.
+- A `SyncState` describes the settings a device holds, so the two and the file key change together: after a call, write the file if there is one, then store the returned settings, key and state as one recoverable step, also when nothing was written. Run one operation at a time per file. Never sync settings that failed to load, which would look like a deliberate reset.
+- With its `SyncState` a device refuses a different file (`DifferentFile`), an older copy (`Outdated`), a file under a key that does not follow from the one it trusts (`UnrecognizedKey`: an old file put back, a payload written by someone who kept an old key, or a competing passphrase change), and a file that does not continue from the settings it last synced (`Diverged`: two devices wrote at the same moment, or one kept writing on top of an old copy the storage showed it). Passing no state joins a file and skips all four checks, so do it only after the user agreed to take that file's settings, and never as an automatic retry.
+- When the stored key stops working (`WrongCredential`), ask for the passphrase or passkey and call again with the same `SyncState`.
+- Known limits: a device that has never synced, or never saw a newer copy, cannot tell an old file from the current one. Cloud storage has no compare-and-swap, so a write can be lost to one made at the same moment; if it changed settings or the key, the device that lost it gets `Diverged`, but an added passkey can vanish without notice and has to be added again. A device 512 or more settings changes or key changes behind has to join again. A new key protects each device only once that device has accepted it: until then, whoever kept the old key can still feed it settings.
+- A device that cannot read one of its own secrets names it in `LocalSettings` instead of sending it as empty, which would erase it for every device. The core takes the file's copy, but only while the proxy still points at the same host, port, user and SNI.
+- The Tailscale key in the file is the one every device shares; `None` means each device keeps its own. Whether to share is a setting of its own, not whether the device happens to have a key.
+- Settings with a reference to a missing proxy are refused, so the app must clear such references when a proxy is deleted.
+- `rekey_settings_file` changes the passphrase or revokes passkeys: a new key, because anyone who could open the old file may have kept its key. Every other device then has to unlock the file again and take its settings before it can write. `create_settings_file` starts a new file, which other devices must join.
+- Unknown fields are refused, not ignored, so an older build cannot erase a newer build's settings. Any change to `model.rs`, the header, the payload or the crypto therefore needs a new file version in `file.rs` that still reads the old ones; never regenerate `tests/data/v1.kaisen` once a build that writes files has shipped.
+- A passkey slot must come from a real PRF result, confirmed by unlocking with a second assertion before the file is written. `settings_file_passkeys` returns unauthenticated hints.
+- The generated Swift and Kotlin records hold passwords and keys; never log them.
 
 ## Rust Verification Commands
 
