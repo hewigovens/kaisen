@@ -5,16 +5,6 @@ use kaisen_vpn_core::outbound::ProxyServer;
 use rustls::RootCertStore;
 use std::sync::Arc;
 
-/// Transport protocol for an HTTP `CONNECT` proxy profile.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ProxyProtocol {
-    #[default]
-    Http2,
-    Http3,
-    /// Prefer HTTP/3 (QUIC), transparently falling back to HTTP/2 when QUIC is unavailable.
-    Auto,
-}
-
 /// Sent on proxy and DoH requests so they blend in with ordinary browser traffic.
 pub(crate) const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 

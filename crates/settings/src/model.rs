@@ -1,5 +1,4 @@
 use crate::error::SettingsFileError;
-use kaisen_proxy::ProxyProtocol;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -32,7 +31,6 @@ pub struct SyncedProxy {
     pub name: String,
     pub host: String,
     pub port: u16,
-    #[serde(with = "ProxyProtocolDef")]
     pub protocol: ProxyProtocol,
     pub sni: String,
     pub username: String,
@@ -87,11 +85,14 @@ pub enum RuleActionKind {
     Reject,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "ProxyProtocol", rename_all = "snake_case")]
-enum ProxyProtocolDef {
+/// Transport protocol for an HTTP `CONNECT` proxy profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyProtocol {
+    #[default]
     Http2,
     Http3,
+    /// Prefer HTTP/3 (QUIC), transparently falling back to HTTP/2 when QUIC is unavailable.
     Auto,
 }
 

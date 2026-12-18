@@ -1,5 +1,4 @@
-use kaisen_proxy::ProxyProtocol;
-use kaisen_settings::{PortForward, RuleActionKind, RuleKind};
+use kaisen_settings::{PortForward, ProxyProtocol, RuleActionKind, RuleKind};
 use kaisen_vpn_core::outbound::SocketProtector as CoreSocketProtector;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]

@@ -10,9 +10,7 @@ mod test_support;
 mod tls;
 
 pub use auto::AutoProxyOutbound;
-pub use config::{
-    H2ProxyConfig, ProxyProtocol, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE,
-};
+pub use config::{H2ProxyConfig, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE};
 pub use doh::{DohClient, DohEndpoint};
 pub use factory::{AutoFactory, Http2Factory, Http3Factory};
 pub use h2::{H2ProxyOutbound, H2TunnelStream};

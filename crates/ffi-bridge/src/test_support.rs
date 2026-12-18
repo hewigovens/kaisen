@@ -1,6 +1,5 @@
 use crate::types::{KaisenConfig, ProxyProfile};
-use kaisen_proxy::ProxyProtocol;
-use kaisen_settings::PortForward;
+use kaisen_settings::{PortForward, ProxyProtocol};
 
 pub(crate) fn sample_proxy(name: &str, host: &str, dialer: Option<&str>) -> ProxyProfile {
     ProxyProfile {

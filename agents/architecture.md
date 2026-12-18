@@ -4,10 +4,10 @@
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by Xcode and Gradle (`./scripts/build-geoip.sh`).
 - `crates/vpn-core` — `Outbound` trait, `ProxyFactory` (one per proxy protocol), `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and the Localhost L3 reflector (`stack/packet.rs`).
-- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol` and its factories (`factory.rs`), upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
+- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), a `ProxyFactory` per protocol (`factory.rs`), upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
 - `crates/localhost` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
-- `crates/settings` — Settings shared between devices (`model.rs`), the encrypted file that carries them (`file.rs`: a random file key encrypts the payload with ChaCha20-Poly1305, and each unlock slot, a passphrase via Argon2id or a passkey via the PRF extension, wraps that key), and the sync rules (`sync.rs`). No app UI uses it yet.
+- `crates/settings` — Settings shared between devices and the enums the apps share with the core, such as `ProxyProtocol` (`model.rs`), the encrypted file that carries them (`file.rs`: a random file key encrypts the payload with ChaCha20-Poly1305, and each unlock slot, a passphrase via Argon2id or a passkey via the PRF extension, wraps that key), and the sync rules (`sync.rs`). No app UI uses it yet.
 - `crates/ffi-bridge` — UniFFI 0.33 exports (`KaisenEngine`, `KaisenConfig`, `ProxyProfile`, `ProxyProtocol`, `RoutingRuleConfig`, `TrafficDetails`, `validate_proxy`, `get_recent_logs`, `KaisenError`), `start_with_device` for non-fd TUNs, and `uniffi-bindgen` behind `--features bindgen-cli`.
 - `crates/kaisen-cli` — Developer CLI (`probe-proxy [--h3]`, `probe-doh`, `probe-tailscale`, `tunnel` on macOS `utun` and Windows Wintun).
 
@@ -24,7 +24,7 @@
 ### 2. Control Plane vs. Data Plane & UniFFI 0.33
 
 - **Control plane:** UniFFI 0.33 proc-macros (`#[uniffi::export]`, no `.udl` files).
-  - Define domain enums/records once in core crates (e.g. `kaisen_proxy::ProxyProtocol`) and expose them in `crates/ffi-bridge/src/types.rs` via `#[uniffi::remote(Enum)]` / `#[uniffi::remote(Record)]`.
+  - Define domain enums/records once in core crates (e.g. `kaisen_settings::ProxyProtocol`) and expose them in `crates/ffi-bridge/src/types.rs` via `#[uniffi::remote(Enum)]` / `#[uniffi::remote(Record)]`.
   - Never duplicate FFI enums in Rust, Swift, or Kotlin.
 - **Data plane:** Pass the raw OS TUN file descriptor (`i32`) once in `KaisenEngine::start(tun_fd)` and wrap it in `tokio::io::unix::AsyncFd`. **Never** pass individual IP packets across FFI.
 - `AsyncTun::from_raw_fd_dup` duplicates the incoming fd before taking `OwnedFd` ownership so iOS's `NEPacketTunnelFlow` descriptor is never closed prematurely.

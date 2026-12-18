@@ -8,8 +8,7 @@ mod types;
 mod validate;
 
 pub use engine::KaisenEngine;
-pub use kaisen_proxy::ProxyProtocol;
-pub use kaisen_settings::{PortForward, RuleActionKind, RuleKind};
+pub use kaisen_settings::{PortForward, ProxyProtocol, RuleActionKind, RuleKind};
 pub use settings::{
     add_settings_file_passkey, create_settings_file, passkey_prf_input, rekey_settings_file,
     settings_file_max_bytes, settings_file_passkeys, sync_settings_file, SavedSettingsFile,

@@ -65,7 +65,7 @@ Re-read the **whole diff**, not just the last edit, and run two rounds:
 ## Principles
 
 1. **Pure-Rust core** — Networking, routing, DNS, proxy framing, and Tailscale live in Rust (`crates/`). Native shells (SwiftUI / Jetpack Compose) render state and manage OS VPN lifecycles.
-2. **Single source of truth across FFI** — Define domain enums/records once in core crates (e.g. `kaisen_proxy::ProxyProtocol`) and expose them via UniFFI 0.33 `#[uniffi::remote(Enum)]` / `#[uniffi::remote(Record)]` in `crates/ffi-bridge`. Extend generated types directly in Swift and Kotlin instead of duplicating enums.
+2. **Single source of truth across FFI** — Define domain enums/records once in core crates (e.g. `kaisen_settings::ProxyProtocol`) and expose them via UniFFI 0.33 `#[uniffi::remote(Enum)]` / `#[uniffi::remote(Record)]` in `crates/ffi-bridge`. Extend generated types directly in Swift and Kotlin instead of duplicating enums.
 3. **Respect the 50 MB iOS ceiling** — Keep `NEPacketTunnelProvider` memory compact: bounded pools/caches, minimal dependencies (`default-features = false`), and `worker_threads(2)`.
 4. **Comments explain the why** — Default to no comment. Comment only non-obvious *why* (RFC quirks, platform constraints, invariants); never restate code or narrate fixes.
 5. **Test behavior, essentials only** — Add focused unit/integration tests for protocol framing, routing, and FFI wiring; verify live transports with `kaisen-cli` when protocol wire format changes.

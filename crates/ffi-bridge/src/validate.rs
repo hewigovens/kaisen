@@ -1,7 +1,8 @@
 use crate::builder::{build_proxy_map, build_proxy_outbound};
 use crate::log_buffer;
 use crate::types::{non_blank, ProxyProfile, ProxyValidationResult};
-use kaisen_proxy::{DohClient, ProxyProtocol};
+use kaisen_proxy::DohClient;
+use kaisen_settings::ProxyProtocol;
 use kaisen_vpn_core::outbound::{Outbound, TargetAddr};
 use kaisen_vpn_core::rules::{decode_first_a_record, encode_dns_a_query, DnsTransport};
 use std::sync::Arc;

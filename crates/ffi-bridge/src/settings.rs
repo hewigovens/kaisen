@@ -10,11 +10,10 @@
 //! When the stored key stops working (`WrongCredential`), ask for the passphrase or passkey and
 //! call again with the same `SyncState`; dropping the state would skip every check on the file.
 
-use kaisen_proxy::ProxyProtocol;
 use kaisen_settings::{
-    Credential, LocalSettings, PortForward, RuleActionKind, RuleKind, Saved, SettingsFileError,
-    SyncState, Synced, SyncedProxy, SyncedRule, SyncedSettings, SyncedTailscale, MAX_FILE_BYTES,
-    PASSKEY_PRF_INPUT,
+    Credential, LocalSettings, PortForward, ProxyProtocol, RuleActionKind, RuleKind, Saved,
+    SettingsFileError, SyncState, Synced, SyncedProxy, SyncedRule, SyncedSettings, SyncedTailscale,
+    MAX_FILE_BYTES, PASSKEY_PRF_INPUT,
 };
 use zeroize::Zeroizing;
 

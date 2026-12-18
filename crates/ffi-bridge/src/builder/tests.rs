@@ -1,8 +1,7 @@
 use super::{build_proxy_outbound, build_routing};
 use crate::test_support::{base_config, sample_proxy};
 use crate::types::{KaisenError, ProxyProfile, RoutingRuleConfig};
-use kaisen_proxy::ProxyProtocol;
-use kaisen_settings::{RuleActionKind, RuleKind};
+use kaisen_settings::{ProxyProtocol, RuleActionKind, RuleKind};
 
 #[test]
 fn test_proxy_chain_topological_build_and_cycle_detection() {

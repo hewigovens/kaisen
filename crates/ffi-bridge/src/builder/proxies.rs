@@ -1,5 +1,6 @@
 use crate::types::{non_blank, KaisenError, ProxyProfile};
-use kaisen_proxy::{AutoFactory, Http2Factory, Http3Factory, ProxyProtocol};
+use kaisen_proxy::{AutoFactory, Http2Factory, Http3Factory};
+use kaisen_settings::ProxyProtocol;
 use kaisen_vpn_core::outbound::{
     Outbound, ProxyFactory, ProxyServer, SocketProtector as CoreSocketProtector,
 };

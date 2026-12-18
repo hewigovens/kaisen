@@ -1,10 +1,9 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use kaisen_proxy::ProxyProtocol;
 use kaisen_settings::{
     add_passkey, create, passkey_ids, rekey, sync, Credential, LocalSettings, PortForward,
-    RuleActionKind, RuleKind, Saved, SettingsFileError, SyncState, SyncedProxy, SyncedRule,
-    SyncedSettings, SyncedTailscale, MAX_FILE_BYTES, MAX_PASSKEYS, PASSKEY_PRF_INPUT,
+    ProxyProtocol, RuleActionKind, RuleKind, Saved, SettingsFileError, SyncState, SyncedProxy,
+    SyncedRule, SyncedSettings, SyncedTailscale, MAX_FILE_BYTES, MAX_PASSKEYS, PASSKEY_PRF_INPUT,
 };
 
 const PASSPHRASE: &str = "correct horse battery staple";
