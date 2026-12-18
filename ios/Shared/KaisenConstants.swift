@@ -29,8 +29,6 @@ enum KaisenConstants {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
     }
 
-    /// Log snapshot the tunnel writes on its way down, so the app can still show logs while
-    /// the provider is not running.
     static var sharedLogURL: URL? {
         sharedContainerURL?.appendingPathComponent("kaisen.log")
     }

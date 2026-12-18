@@ -1,6 +1,15 @@
-use crate::dns::{parse_qname, DnsDispatcher, VIRTUAL_DNS_IP};
+use crate::dns::{parse_qname, DnsDispatcher, DNS_HEADER_LEN, VIRTUAL_DNS_IP};
 use smoltcp::wire::{IpAddress, IpProtocol, Ipv4Packet, Ipv6Packet, TcpPacket, UdpPacket};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+pub(super) const IPV4_HEADER_LEN: usize = 20;
+pub(super) const IPV6_HEADER_LEN: usize = 40;
+pub(super) const UDP_HEADER_LEN: usize = 8;
+const IPV4_VERSION_IHL: u8 = 0x45;
+const IPV4_DONT_FRAGMENT: u16 = 0x4000;
+const IPV6_VERSION_BYTE: u8 = 0x60;
+const IP_PROTO_UDP: u8 = 17;
+const DEFAULT_TTL: u8 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TcpFlowKey {
@@ -10,7 +19,6 @@ pub(super) struct TcpFlowKey {
     pub(super) dst_port: u16,
 }
 
-/// The parts of an IPv4/IPv6 header the tunnel dispatches on.
 struct IpView<'a> {
     src: IpAddr,
     dst: IpAddr,
@@ -56,7 +64,6 @@ impl<'a> IpView<'a> {
     }
 }
 
-/// Inspect an incoming raw IPv4/IPv6 packet for a TCP SYN (new connection).
 pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
     let ip = IpView::parse(pkt)?;
     if ip.protocol != IpProtocol::Tcp {
@@ -66,15 +73,13 @@ pub(super) fn parse_tcp_syn(pkt: &[u8]) -> Option<TcpFlowKey> {
     (tcp.syn() && !tcp.ack()).then(|| ip.flow(tcp.src_port(), tcp.dst_port()))
 }
 
-const DNS_HEADER_LEN: usize = 12;
 const LOCALHOST_PEER_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 1);
 const LOCALHOST_TUNNEL_IP: Ipv4Addr = Ipv4Addr::new(10, 7, 0, 2);
 const TUNNEL_PRIMARY_IP: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 1);
 
-/// Reflects `{198.18.0.1, 10.7.0.2} <-> 10.7.0.1` back into the TUN, so on-device developer
-/// tools reach the device's own services through a real peer: iOS `lockdownd` rejects
-/// `127.0.0.1` with an early EOF. Swapping the IPv4 source and destination keeps the
-/// 1's-complement IPv4 and TCP/UDP/ICMP checksums valid, so nothing else is rewritten.
+// Reflects {198.18.0.1, 10.7.0.2} <-> 10.7.0.1 so on-device developer tools reach local services
+// through a real peer (iOS lockdownd rejects 127.0.0.1 with early EOF). Swapping IPv4 src/dst
+// preserves the 1's-complement IPv4 and L4 checksums, so nothing else needs rewriting.
 pub fn try_reflect_localhost_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     if pkt.first()? >> 4 != 4 {
         return None;
@@ -96,8 +101,6 @@ pub fn try_reflect_localhost_packet(pkt: &[u8]) -> Option<Vec<u8>> {
     Some(reflected)
 }
 
-/// Intercept UDP/53 packets destined for `VIRTUAL_DNS_IP` and craft a raw IPv4+UDP DNS response,
-/// also returning the queried domain name if parseable.
 pub fn try_handle_dns_udp_packet_with_domain(
     pkt: &[u8],
     dns: &DnsDispatcher,
@@ -131,7 +134,6 @@ pub fn try_handle_dns_udp_packet_with_domain(
     ))
 }
 
-/// Inspect an incoming raw IPv4/IPv6 packet for an unfragmented UDP datagram.
 pub(super) fn parse_udp_packet(pkt: &[u8]) -> Option<(TcpFlowKey, &[u8])> {
     let ip = IpView::parse(pkt)?;
     if ip.protocol != IpProtocol::Udp || ip.is_fragment {
@@ -150,13 +152,13 @@ pub(super) fn build_ip_udp_packet(
 ) -> Option<Vec<u8>> {
     match (src_ip, dst_ip) {
         (IpAddr::V4(s), IpAddr::V4(d)) => {
-            if 28 + payload.len() > u16::MAX as usize {
+            if IPV4_HEADER_LEN + UDP_HEADER_LEN + payload.len() > u16::MAX as usize {
                 return None;
             }
             Some(build_ipv4_udp_packet(s, src_port, d, dst_port, payload))
         }
         (IpAddr::V6(s), IpAddr::V6(d)) => {
-            if 8 + payload.len() > u16::MAX as usize {
+            if UDP_HEADER_LEN + payload.len() > u16::MAX as usize {
                 return None;
             }
             Some(build_ipv6_udp_packet(s, src_port, d, dst_port, payload))
@@ -179,20 +181,20 @@ pub(super) fn build_ipv4_udp_packet(
     dst_port: u16,
     payload: &[u8],
 ) -> Vec<u8> {
-    let udp_len = (8 + payload.len()) as u16;
-    let total_len = 20 + udp_len;
+    let udp_len = (UDP_HEADER_LEN + payload.len()) as u16;
+    let total_len = IPV4_HEADER_LEN as u16 + udp_len;
     let mut buf = vec![0u8; total_len as usize];
 
-    buf[0] = 0x45;
+    buf[0] = IPV4_VERSION_IHL;
     buf[1] = 0x00;
     buf[2..4].copy_from_slice(&total_len.to_be_bytes());
     buf[4..6].copy_from_slice(&0u16.to_be_bytes());
-    buf[6..8].copy_from_slice(&0x4000u16.to_be_bytes());
-    buf[8] = 64;
-    buf[9] = 17;
+    buf[6..8].copy_from_slice(&IPV4_DONT_FRAGMENT.to_be_bytes());
+    buf[8] = DEFAULT_TTL;
+    buf[9] = IP_PROTO_UDP;
     buf[12..16].copy_from_slice(&src_ip.octets());
     buf[16..20].copy_from_slice(&dst_ip.octets());
-    let ip_cksum = !fold_checksum(sum_be_words(0, &buf[..20]));
+    let ip_cksum = !fold_checksum(sum_be_words(0, &buf[..IPV4_HEADER_LEN]));
     buf[10..12].copy_from_slice(&ip_cksum.to_be_bytes());
 
     buf[20..22].copy_from_slice(&src_port.to_be_bytes());
@@ -200,7 +202,7 @@ pub(super) fn build_ipv4_udp_packet(
     buf[24..26].copy_from_slice(&udp_len.to_be_bytes());
     buf[28..].copy_from_slice(payload);
 
-    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[20..]);
+    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[IPV4_HEADER_LEN..]);
     buf[26..28].copy_from_slice(&udp_cksum.to_be_bytes());
 
     buf
@@ -213,13 +215,13 @@ fn build_ipv6_udp_packet(
     dst_port: u16,
     payload: &[u8],
 ) -> Vec<u8> {
-    let udp_len = (8 + payload.len()) as u16;
-    let mut buf = vec![0u8; 40 + udp_len as usize];
+    let udp_len = (UDP_HEADER_LEN + payload.len()) as u16;
+    let mut buf = vec![0u8; IPV6_HEADER_LEN + udp_len as usize];
 
-    buf[0] = 0x60;
+    buf[0] = IPV6_VERSION_BYTE;
     buf[4..6].copy_from_slice(&udp_len.to_be_bytes());
-    buf[6] = 17; // Next Header: UDP
-    buf[7] = 64; // Hop Limit
+    buf[6] = IP_PROTO_UDP;
+    buf[7] = DEFAULT_TTL;
     buf[8..24].copy_from_slice(&src_ip.octets());
     buf[24..40].copy_from_slice(&dst_ip.octets());
 
@@ -228,13 +230,12 @@ fn build_ipv6_udp_packet(
     buf[44..46].copy_from_slice(&udp_len.to_be_bytes());
     buf[48..].copy_from_slice(payload);
 
-    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[40..]);
+    let udp_cksum = udp_checksum(&src_ip.octets(), &dst_ip.octets(), &buf[IPV6_HEADER_LEN..]);
     buf[46..48].copy_from_slice(&udp_cksum.to_be_bytes());
 
     buf
 }
 
-/// Adds `data` to a ones'-complement sum as big-endian 16-bit words, zero-padding an odd tail.
 fn sum_be_words(mut sum: u32, data: &[u8]) -> u32 {
     let (words, tail) = data.as_chunks::<2>();
     for &word in words {
@@ -253,11 +254,12 @@ fn fold_checksum(mut sum: u32) -> u16 {
     sum as u16
 }
 
-/// UDP checksum over the IPv4 or IPv6 pseudo-header (`src`, `dst`, protocol 17, length) and
-/// the segment. A computed zero is sent as `0xFFFF`, since zero means "no checksum".
 fn udp_checksum(src: &[u8], dst: &[u8], udp_segment: &[u8]) -> u16 {
-    let pseudo_header = sum_be_words(sum_be_words(0, src), dst) + 17 + udp_segment.len() as u32;
+    let pseudo_header = sum_be_words(sum_be_words(0, src), dst)
+        + u32::from(IP_PROTO_UDP)
+        + udp_segment.len() as u32;
     match !fold_checksum(sum_be_words(pseudo_header, udp_segment)) {
+        // RFC 768 / RFC 8200: a computed zero UDP checksum is sent as 0xFFFF (0 means no checksum).
         0 => 0xFFFF,
         checksum => checksum,
     }
@@ -328,7 +330,6 @@ mod tests {
             assert_eq!(udp.payload(), b"rsd-quic");
         }
 
-        // Other 10.7.0.x traffic belongs to the loopback bridge.
         let other = build_ipv4_udp_packet(
             TUNNEL_PRIMARY_IP,
             51000,
@@ -343,7 +344,6 @@ mod tests {
     fn test_ipv6_udp_packet_round_trips_with_valid_checksum() {
         let src: Ipv6Addr = "fd00::1".parse().unwrap();
         let dst: Ipv6Addr = "2001:db8::53".parse().unwrap();
-        // An odd payload length exercises the zero-padded checksum tail.
         let raw = build_ip_udp_packet(IpAddr::V6(src), 40000, IpAddr::V6(dst), 443, b"quic!")
             .expect("expected IPv6 packet");
 

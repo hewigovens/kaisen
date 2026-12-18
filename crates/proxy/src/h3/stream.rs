@@ -5,7 +5,6 @@ use std::pin::Pin;
 use std::task::{ready, Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Max payload bytes per single H3 DATA frame written by `poll_write`.
 const MAX_H3_DATA_CHUNK: usize = 64 * 1024;
 
 struct VarintReader {
@@ -66,8 +65,6 @@ enum ReadState {
     Eof,
 }
 
-/// Zero-task `AsyncRead + AsyncWrite` wrapper over a QUIC bidirectional stream
-/// carrying HTTP/3 `CONNECT` `DATA` frames.
 pub(super) struct H3TunnelStream {
     send: quinn::SendStream,
     recv: quinn::RecvStream,

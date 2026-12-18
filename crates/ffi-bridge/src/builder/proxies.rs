@@ -7,8 +7,6 @@ use kaisen_vpn_core::outbound::{
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Every proxy protocol in this build. To add one, implement `ProxyFactory` in its own crate and
-/// list it here, behind a Cargo feature if some platform must ship without it.
 fn factory(protocol: ProxyProtocol) -> &'static dyn ProxyFactory {
     match protocol {
         ProxyProtocol::Http2 => &Http2Factory,
@@ -41,11 +39,9 @@ pub(crate) fn build_proxy_outbound(
         .map_err(|e| KaisenError::invalid_config(e.to_string()))
 }
 
-/// Builds profiles depth-first so each proxy's `dialer_proxy` exists before the proxy itself.
 struct ProxyGraph<'a> {
     profiles: HashMap<&'a str, &'a ProxyProfile>,
     protector: Option<Arc<dyn CoreSocketProtector>>,
-    /// Names whose build has started; meeting one again before it is built means a cycle.
     visiting: HashSet<&'a str>,
     built: HashMap<String, Arc<dyn Outbound>>,
 }
@@ -81,8 +77,6 @@ impl<'a> ProxyGraph<'a> {
     }
 }
 
-/// Build all named proxy profiles in topological dependency order (`dialer_proxy` first)
-/// and reject cycles or unknown dialer references.
 pub(crate) fn build_proxy_map(
     profiles: &[ProxyProfile],
     protector: Option<Arc<dyn CoreSocketProtector>>,

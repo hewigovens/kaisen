@@ -15,15 +15,14 @@ struct HttpResponse {
     body_len: usize,
 }
 
-/// Plain-HTTP host for small requests; `KAISEN_TARGET` must be a `host:80` pair to be used.
 fn http_host() -> String {
     setting("KAISEN_TARGET")
         .and_then(|t| t.strip_suffix(":80").map(str::to_string))
         .unwrap_or_else(|| "ifconfig.me".to_string())
 }
 
-/// One HTTP/1.1 exchange through the tunnel, driven the way the TUN bridge drives it:
-/// `write_all` without `flush`, and `read_buf` into an uninitialised `BytesMut`.
+// Driven like the TUN bridge (write_all without flush, read_buf into uninit BytesMut)
+// so live tests exercise the same framing paths.
 async fn http_exchange(
     outbound: &dyn Outbound,
     host: &str,
@@ -82,7 +81,6 @@ async fn http_exchange(
     }
 }
 
-/// Shown with `--nocapture`; throughput is reported, not asserted, because it depends on the path.
 fn report(outbound: &dyn Outbound, what: &str, bytes: usize, started: Instant) {
     let secs = started.elapsed().as_secs_f64();
     let kib = bytes as f64 / 1024.0;

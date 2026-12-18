@@ -6,7 +6,6 @@ license.workspace = true
 
 [features]
 default = []
-# Native pure-Rust Tailscale integration via tailscale/tailscale-rs
 native-tailscale = ["dep:tailscale", "dep:ts_control", "dep:ts_derp", "dep:tokio", "dep:tracing"]
 
 [dependencies]

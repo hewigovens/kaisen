@@ -5,7 +5,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Bidirectional `AsyncRead + AsyncWrite` stream backed by an HTTP/2 `CONNECT` stream.
 pub struct H2TunnelStream {
     recv: RecvStream,
     send: SendStream<Bytes>,

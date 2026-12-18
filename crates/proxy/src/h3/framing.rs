@@ -1,14 +1,34 @@
 use bytes::BufMut;
 use std::io;
 
-// HTTP/3 stream & frame constants (RFC 9114).
 pub(super) const H3_STREAM_CONTROL: u64 = 0x00;
-pub(super) const H3_FRAME_DATA: u64 = 0x00;
-pub(super) const H3_FRAME_HEADERS: u64 = 0x01;
+pub(crate) const H3_FRAME_DATA: u64 = 0x00;
+pub(crate) const H3_FRAME_HEADERS: u64 = 0x01;
 pub(super) const H3_FRAME_SETTINGS: u64 = 0x04;
 pub(super) const H3_SETTINGS_QPACK_MAX_TABLE_CAPACITY: u64 = 0x01;
 
-/// Encode a QUIC variable-length integer (RFC 9000 §16).
+pub(crate) const QPACK_STATIC_PREFIX: [u8; 2] = [0x00, 0x00];
+pub(crate) const QPACK_INDEXED_STATIC: u8 = 0xc0;
+const QPACK_LITERAL_STATIC_NAME: u8 = 0x50;
+const QPACK_LITERAL_FIELD: u8 = 0x20;
+const QPACK_PLAIN_STRING: u8 = 0x00;
+
+const QPACK_STATIC_AUTHORITY: usize = 0;
+const QPACK_STATIC_METHOD_CONNECT: u8 = 15;
+pub(crate) const QPACK_STATIC_STATUS_200: usize = 25;
+
+const QPACK_FLAG_INDEXED: u8 = 0x80;
+const QPACK_FLAG_INDEXED_STATIC: u8 = 0x40;
+const QPACK_FLAG_LITERAL_NAME_REF: u8 = 0x40;
+const QPACK_FLAG_NAME_REF_STATIC: u8 = 0x10;
+const QPACK_FLAG_LITERAL: u8 = 0x20;
+const QPACK_FLAG_LITERAL_NAME_HUFFMAN: u8 = 0x08;
+const QPACK_FLAG_HUFFMAN: u8 = 0x80;
+
+const HUFFMAN_DIGIT_0_TO_2_MAX: u8 = 2;
+const HUFFMAN_DIGIT_3_CODE: u8 = 0x19;
+const HUFFMAN_DIGIT_9_CODE: u8 = 0x1f;
+
 pub(super) fn encode_varint(out: &mut impl BufMut, v: u64) {
     if v < (1 << 6) {
         out.put_u8(v as u8);
@@ -21,7 +41,6 @@ pub(super) fn encode_varint(out: &mut impl BufMut, v: u64) {
     }
 }
 
-/// Read a QUIC variable-length integer from a receive stream; returns `Ok(None)` on clean EOF.
 pub(super) async fn read_varint(recv: &mut quinn::RecvStream) -> io::Result<Option<u64>> {
     let mut first = [0u8; 1];
     match recv.read_exact(&mut first).await {
@@ -44,7 +63,6 @@ pub(super) async fn read_varint(recv: &mut quinn::RecvStream) -> io::Result<Opti
     Ok(Some(val))
 }
 
-/// Read an HTTP/3 frame header `(frame_type, frame_len)`; returns `Ok(None)` on clean EOF.
 pub(super) async fn read_frame_header(
     recv: &mut quinn::RecvStream,
 ) -> io::Result<Option<(u64, u64)>> {
@@ -57,33 +75,29 @@ pub(super) async fn read_frame_header(
     Ok(Some((frame_type, frame_len)))
 }
 
-/// Encode the client Control Stream preface + `SETTINGS` (`QPACK_MAX_TABLE_CAPACITY = 0`).
 pub(super) fn encode_control_settings() -> Vec<u8> {
+    let mut payload = Vec::with_capacity(4);
+    encode_varint(&mut payload, H3_SETTINGS_QPACK_MAX_TABLE_CAPACITY);
+    encode_varint(&mut payload, 0);
+
     let mut ctrl_buf = Vec::with_capacity(16);
     encode_varint(&mut ctrl_buf, H3_STREAM_CONTROL);
     encode_varint(&mut ctrl_buf, H3_FRAME_SETTINGS);
-    // Payload: (QPACK_MAX_TABLE_CAPACITY = 0x01, value = 0x00) => 2 bytes.
-    encode_varint(&mut ctrl_buf, 2);
-    encode_varint(&mut ctrl_buf, H3_SETTINGS_QPACK_MAX_TABLE_CAPACITY);
-    encode_varint(&mut ctrl_buf, 0);
+    encode_varint(&mut ctrl_buf, payload.len() as u64);
+    ctrl_buf.extend_from_slice(&payload);
     ctrl_buf
 }
 
-/// Encode an RFC 9114 §4.4 `CONNECT` `HEADERS` frame (static-only QPACK, omitting `:scheme` and `:path`).
 pub(super) fn encode_connect_headers_frame(
     authority: &str,
     user_agent: &str,
     proxy_auth: Option<&[u8]>,
 ) -> Vec<u8> {
+    // RFC 9114 §4.4: CONNECT must omit :scheme and :path (quic-go/http3 rejects them).
     let mut qpack = Vec::with_capacity(256);
-    // RFC 9204 §4.5.1: Required Insert Count = 0, Delta Base = 0.
-    qpack.push(0x00);
-    qpack.push(0x00);
-
-    // RFC 9204 Appendix A index 15: :method = CONNECT (indexed static: 1100_0000 | 15 = 0xcf).
-    qpack.push(0xcf);
-    // Index 0: :authority = <authority> (literal with static name ref: 0101_0000 | 0 = 0x50).
-    qpack_literal_static_name(&mut qpack, 0, authority.as_bytes());
+    qpack.extend_from_slice(&QPACK_STATIC_PREFIX);
+    qpack.push(QPACK_INDEXED_STATIC | QPACK_STATIC_METHOD_CONNECT);
+    qpack_literal_static_name(&mut qpack, QPACK_STATIC_AUTHORITY, authority.as_bytes());
     qpack_literal_field(&mut qpack, b"host", authority.as_bytes());
     qpack_literal_field(&mut qpack, b"user-agent", user_agent.as_bytes());
     qpack_literal_field(&mut qpack, b"content-type", b"application/octet-stream");
@@ -98,7 +112,6 @@ pub(super) fn encode_connect_headers_frame(
     frame
 }
 
-/// Read HTTP/3 response frames until `HEADERS` and parse its `:status` code.
 pub(super) async fn read_connect_response_status(recv: &mut quinn::RecvStream) -> io::Result<u16> {
     loop {
         let Some((frame_type, frame_len)) = read_frame_header(recv).await? else {
@@ -139,19 +152,15 @@ fn qpack_encode_prefixed_int(out: &mut Vec<u8>, prefix_bits: u8, mask: u8, mut v
 }
 
 pub(super) fn qpack_literal_static_name(out: &mut Vec<u8>, static_index: usize, value: &[u8]) {
-    // 0101_xxxx (N=0, T=1, 4-bit prefix)
-    qpack_encode_prefixed_int(out, 4, 0x50, static_index);
-    // H=0, 7-bit prefix length
-    qpack_encode_prefixed_int(out, 7, 0x00, value.len());
+    qpack_encode_prefixed_int(out, 4, QPACK_LITERAL_STATIC_NAME, static_index);
+    qpack_encode_prefixed_int(out, 7, QPACK_PLAIN_STRING, value.len());
     out.extend_from_slice(value);
 }
 
 fn qpack_literal_field(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
-    // 0010_0xxx (N=0, H=0, 3-bit prefix)
-    qpack_encode_prefixed_int(out, 3, 0x20, name.len());
+    qpack_encode_prefixed_int(out, 3, QPACK_LITERAL_FIELD, name.len());
     out.extend_from_slice(name);
-    // H=0, 7-bit prefix length
-    qpack_encode_prefixed_int(out, 7, 0x00, value.len());
+    qpack_encode_prefixed_int(out, 7, QPACK_PLAIN_STRING, value.len());
     out.extend_from_slice(value);
 }
 
@@ -198,7 +207,7 @@ fn qpack_decode_prefixed_int(buf: &[u8], pos: &mut usize, prefix_bits: u8) -> io
 fn static_status_code(index: usize) -> Option<u16> {
     match index {
         24 => Some(103),
-        25 => Some(200),
+        QPACK_STATIC_STATUS_200 => Some(200),
         26 => Some(304),
         27 => Some(404),
         28 => Some(503),
@@ -215,7 +224,6 @@ fn static_status_code(index: usize) -> Option<u16> {
     }
 }
 
-/// Parse the HTTP `:status` code from a static-only QPACK `HEADERS` payload.
 pub(super) fn parse_qpack_status(payload: &[u8]) -> io::Result<u16> {
     let mut pos = 0usize;
     let ric = qpack_decode_prefixed_int(payload, &mut pos, 8)?;
@@ -229,20 +237,20 @@ pub(super) fn parse_qpack_status(payload: &[u8]) -> io::Result<u16> {
 
     while pos < payload.len() {
         let b = payload[pos];
-        if (b & 0x80) != 0 {
-            // Indexed Field Line: 1 T idx(6)
-            let is_static = (b & 0x40) != 0;
+        if (b & QPACK_FLAG_INDEXED) != 0 {
+            let is_static = (b & QPACK_FLAG_INDEXED_STATIC) != 0;
             let idx = qpack_decode_prefixed_int(payload, &mut pos, 6)?;
             if is_static {
                 if let Some(code) = static_status_code(idx) {
                     return Ok(code);
                 }
             }
-        } else if (b & 0x40) != 0 {
-            // Literal Field Line With Name Reference: 01 N T idx(4)
-            let is_static = (b & 0x10) != 0;
+        } else if (b & QPACK_FLAG_LITERAL_NAME_REF) != 0 {
+            let is_static = (b & QPACK_FLAG_NAME_REF_STATIC) != 0;
             let idx = qpack_decode_prefixed_int(payload, &mut pos, 4)?;
-            let huffman = payload.get(pos).is_some_and(|&v| (v & 0x80) != 0);
+            let huffman = payload
+                .get(pos)
+                .is_some_and(|&v| (v & QPACK_FLAG_HUFFMAN) != 0);
             let vlen = qpack_decode_prefixed_int(payload, &mut pos, 7)?;
             if pos + vlen > payload.len() {
                 return Err(io::Error::new(
@@ -255,9 +263,8 @@ pub(super) fn parse_qpack_status(payload: &[u8]) -> io::Result<u16> {
             if is_static && static_status_code(idx).is_some() {
                 return parse_status_bytes(val, huffman);
             }
-        } else if (b & 0x20) != 0 {
-            // Literal Field Line With Literal Name: 001 N H nlen(3)
-            let name_huffman = (b & 0x08) != 0;
+        } else if (b & QPACK_FLAG_LITERAL) != 0 {
+            let name_huffman = (b & QPACK_FLAG_LITERAL_NAME_HUFFMAN) != 0;
             let nlen = qpack_decode_prefixed_int(payload, &mut pos, 3)?;
             if pos + nlen > payload.len() {
                 return Err(io::Error::new(
@@ -267,7 +274,9 @@ pub(super) fn parse_qpack_status(payload: &[u8]) -> io::Result<u16> {
             }
             let name = &payload[pos..pos + nlen];
             pos += nlen;
-            let val_huffman = payload.get(pos).is_some_and(|&v| (v & 0x80) != 0);
+            let val_huffman = payload
+                .get(pos)
+                .is_some_and(|&v| (v & QPACK_FLAG_HUFFMAN) != 0);
             let vlen = qpack_decode_prefixed_int(payload, &mut pos, 7)?;
             if pos + vlen > payload.len() {
                 return Err(io::Error::new(
@@ -302,7 +311,6 @@ fn parse_status_bytes(val: &[u8], huffman: bool) -> io::Result<u16> {
             io::Error::new(io::ErrorKind::InvalidData, format!("invalid :status '{s}'"))
         });
     }
-    // Decode RFC 7541 Huffman digits ('0'..'9' are 5-bit or 6-bit codes).
     let mut digits = String::with_capacity(3);
     let mut bit_buf: u32 = 0;
     let mut bits: u8 = 0;
@@ -311,15 +319,13 @@ fn parse_status_bytes(val: &[u8], huffman: bool) -> io::Result<u16> {
         bits += 8;
         while bits >= 5 {
             let top5 = ((bit_buf >> (bits - 5)) & 0x1f) as u8;
-            if top5 <= 2 {
-                // '0' = 00000 (0), '1' = 00001 (1), '2' = 00010 (2)
+            if top5 <= HUFFMAN_DIGIT_0_TO_2_MAX {
                 digits.push((b'0' + top5) as char);
                 bits -= 5;
             } else if bits >= 6 {
                 let top6 = ((bit_buf >> (bits - 6)) & 0x3f) as u8;
-                if (0x19..=0x1f).contains(&top6) {
-                    // '3' = 011001 (0x19) .. '9' = 011111 (0x1f)
-                    digits.push((b'3' + (top6 - 0x19)) as char);
+                if (HUFFMAN_DIGIT_3_CODE..=HUFFMAN_DIGIT_9_CODE).contains(&top6) {
+                    digits.push((b'3' + (top6 - HUFFMAN_DIGIT_3_CODE)) as char);
                     bits -= 6;
                 } else {
                     break;
@@ -343,16 +349,20 @@ mod tests {
 
     #[test]
     fn test_qpack_status_parsing_huffman_and_raw() {
-        // Static index 25 -> 200
-        assert_eq!(parse_qpack_status(&[0x00, 0x00, 0xd9]).unwrap(), 200);
-        // Literal static name ref (index 25) + raw "407"
-        let mut raw407 = vec![0x00, 0x00];
-        qpack_literal_static_name(&mut raw407, 25, b"407");
+        assert_eq!(
+            parse_qpack_status(&[
+                QPACK_STATIC_PREFIX[0],
+                QPACK_STATIC_PREFIX[1],
+                QPACK_INDEXED_STATIC | QPACK_STATIC_STATUS_200 as u8,
+            ])
+            .unwrap(),
+            200
+        );
+        let mut raw407 = QPACK_STATIC_PREFIX.to_vec();
+        qpack_literal_static_name(&mut raw407, QPACK_STATIC_STATUS_200, b"407");
         assert_eq!(parse_qpack_status(&raw407).unwrap(), 407);
-        // Literal static name ref (index 25) + Huffman "407"
         let mut huff = vec![0x00, 0x00, 0x5f, 10, 0x83, 0x68, 0x0e, 0xff];
         assert_eq!(parse_qpack_status(&huff).unwrap(), 407);
-        // Huffman "200"
         huff.clear();
         huff.extend_from_slice(&[0x00, 0x00, 0x5f, 10, 0x82, 0x10, 0x01]);
         assert_eq!(parse_qpack_status(&huff).unwrap(), 200);

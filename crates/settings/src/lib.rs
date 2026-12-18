@@ -1,5 +1,3 @@
-//! Settings shared between devices, and the encrypted file that carries them.
-
 mod crypto;
 mod error;
 mod file;

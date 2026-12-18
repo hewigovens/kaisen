@@ -112,7 +112,7 @@ data class Settings(
     fun withoutProfile(id: String): Settings =
         copy(profiles = profiles.filterNot { it.id == id }).withoutDanglingReferences()
 
-    /** Routing already treats a reference to a missing profile as unset; this stops storing it. */
+    // Routing already treats a reference to a missing profile as unset; this stops storing it.
     internal fun withoutDanglingReferences(): Settings {
         val ids = profiles.mapTo(mutableSetOf()) { it.id }
         fun String?.ifPresent() = takeIf { it in ids }
@@ -136,10 +136,7 @@ data class Settings(
         },
     )
 
-    /**
-     * A secret that cannot be decrypted loads as empty with its ciphertext kept aside, so the
-     * next save writes that ciphertext back instead of erasing the secret.
-     */
+    // Keep undecryptable ciphertext aside so the next save writes it back instead of erasing it.
     private fun withDecryptedSecrets(): Settings {
         val decryptedAuthKey = SecretBox.decrypt(authKey)
         return copy(

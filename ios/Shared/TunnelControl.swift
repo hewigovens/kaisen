@@ -19,7 +19,6 @@ enum TunnelControlError: LocalizedError {
     }
 }
 
-/// VPN profile lookup and start/stop shared by KaisenApp and KaisenWidget.
 enum TunnelControl {
     static func loadManager() async throws -> NETunnelProviderManager? {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()

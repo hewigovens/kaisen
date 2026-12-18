@@ -10,10 +10,8 @@ struct PooledEntry<S> {
     session: S,
 }
 
-/// Shared single-slot connection pool keyed by unique `session_id` and network `generation`.
-///
-/// Evictions compare `session_id` so a stale error report from an earlier session never
-/// drops a healthy successor established in the same network generation.
+// Evictions compare `session_id` so a stale error report from an earlier session never
+// drops a healthy successor established in the same network generation.
 pub(crate) struct SessionPool<S> {
     slot: Arc<Mutex<Option<PooledEntry<S>>>>,
     generation: Arc<AtomicU64>,
@@ -78,14 +76,12 @@ impl<S> SessionPool<S> {
         }
     }
 
-    /// Return a cloneable eviction handle for background connection-driver tasks.
     pub(crate) fn evictor(&self) -> SessionEvictor<S> {
         SessionEvictor {
             slot: Arc::clone(&self.slot),
         }
     }
 
-    /// Advance network generation and clear any pooled session from an older generation.
     pub(crate) fn on_network_changed(&self, on_clear: impl FnOnce(S) + Send + 'static)
     where
         S: Send + 'static,

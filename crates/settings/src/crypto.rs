@@ -13,7 +13,6 @@ const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const ARGON2_PASSES: u32 = 3;
 const ARGON2_LANES: u32 = 1;
 
-/// A file key, erased from memory when dropped.
 pub type Key = Zeroizing<[u8; KEY_LEN]>;
 
 pub(crate) fn random<const N: usize>() -> [u8; N] {
@@ -22,14 +21,14 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-/// Keyboards differ in how they compose accents, so the same passphrase can arrive as different
-/// bytes on another platform.
+// Keyboards differ in how they compose accents, so the same passphrase can arrive as different
+// bytes on another platform.
 pub(crate) fn normalize_passphrase(passphrase: &str) -> Zeroizing<String> {
     Zeroizing::new(passphrase.nfc().collect())
 }
 
-/// Takes the output of [`normalize_passphrase`]. The cost is fixed by the file version rather than
-/// read from the file, so a tampered file cannot ask for unbounded memory.
+// Fixed cost per file version rather than read from the file, so a tampered file cannot ask for
+// unbounded memory.
 pub(crate) fn key_from_passphrase(passphrase: &str, salt: &[u8; SALT_LEN]) -> Key {
     let params = Params::new(
         ARGON2_MEMORY_KIB,
@@ -63,7 +62,7 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-/// The nonce is constant, so `key` must encrypt only one message: derive it from a fresh salt.
+// The nonce is constant, so `key` must encrypt only one message: derive it from a fresh salt.
 pub(crate) fn seal(key: &Key, aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
     let payload = Payload {
         msg: plaintext,

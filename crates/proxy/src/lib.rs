@@ -9,7 +9,7 @@ mod pool;
 mod test_support;
 mod tls;
 
-pub use auto::AutoProxyOutbound;
+pub use auto::AdaptiveHttpProxyOutbound;
 pub use config::{H2ProxyConfig, H2_INITIAL_CONNECTION_WINDOW_SIZE, H2_INITIAL_STREAM_WINDOW_SIZE};
 pub use doh::{DohClient, DohEndpoint};
 pub use factory::{AutoFactory, Http2Factory, Http3Factory};

@@ -44,10 +44,8 @@ fun StoredProxy.profile(nameById: Map<String, String>) = ProxyProfile(
     dohUrl = dohUrl.trim().ifBlank { null },
 )
 
-/**
- * Builds collision-free FFI profile names so duplicate display names
- * (e.g. two blank-named profiles for the same host) never fail core config validation.
- */
+// Disambiguate duplicate display names (e.g. blank names for the same host) so core config
+// validation never fails.
 fun List<StoredProxy>.uniqueFfiNames(): Map<String, String> = buildMap(size) {
     val used = HashSet<String>(size)
     for (profile in this@uniqueFfiNames) {

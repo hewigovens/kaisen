@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import dev.hewig.kaisen.update.UpdateState
 import dev.hewig.kaisen.update.Updater
 
-/** Shown on the Tunnel tab only while there is an update to act on. */
 @Composable
 internal fun UpdateBanner() {
     val state by Updater.state.collectAsState()

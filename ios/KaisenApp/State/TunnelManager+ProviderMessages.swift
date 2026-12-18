@@ -43,7 +43,6 @@ extension TunnelManager {
         }
     }
 
-    /// Returns the provider's reply, or nil when the tunnel is down or the message cannot be sent.
     private func sendProviderMessage(_ command: String) async -> Data? {
         guard let session = providerSession, isConnectedOrConnecting else { return nil }
         return await withCheckedContinuation { continuation in

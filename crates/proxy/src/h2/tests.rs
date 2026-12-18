@@ -14,7 +14,6 @@ use tokio::net::TcpStream;
 
 const BASIC_USER_PASS: &str = "Basic dXNlcjpwYXNz";
 
-/// Answers `CONNECT` with 200 and echoes every DATA frame back prefixed with `<authority>|`.
 async fn echo_with_authority(
     expected_auth: Option<&'static str>,
     request: Request<RecvStream>,
@@ -65,7 +64,6 @@ async fn spawn_echo_proxy(
     (server, roots)
 }
 
-/// A real forwarding proxy: tunnels each `CONNECT` stream to a TCP connection to its authority.
 async fn spawn_forwarding_proxy() -> (MockH2Server, Arc<RootCertStore>) {
     let (tls, roots) = self_signed_tls();
     let server = serve_h2(tls, |request, mut respond| async move {
@@ -88,7 +86,6 @@ fn domain(host: &str, port: u16) -> TargetAddr {
     TargetAddr::Domain(host.to_string(), port)
 }
 
-/// Sends `payload`, half-closes, and returns everything the peer sent back.
 async fn round_trip(stream: &mut Box<dyn AsyncReadWrite>, payload: &[u8]) -> Vec<u8> {
     stream.write_all(payload).await.unwrap();
     stream.shutdown().await.unwrap();

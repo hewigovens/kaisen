@@ -16,7 +16,6 @@ const CACHE_TTL: Duration = Duration::from_secs(300);
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
 const UPSTREAM_DNS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53);
 
-/// Pluggable DNS wire-format transport (UDP/53 or RFC 8484 DoH).
 #[async_trait]
 pub trait DnsTransport: Send + Sync {
     async fn query(&self, wire_query: &[u8]) -> io::Result<Vec<u8>>;
@@ -44,7 +43,6 @@ impl DnsTransport for UdpDnsTransport {
     }
 }
 
-/// Outcome of a lookup: `None` until it finishes, then the address or `None` for a failure.
 type LookupResult = Option<Option<IpAddr>>;
 
 #[derive(Default)]
@@ -55,7 +53,6 @@ struct DnsCacheState {
 }
 
 impl DnsCacheState {
-    /// Caches a result (failures only briefly), evicting the oldest entry when full.
     fn store(&mut self, key: String, resolved: Option<IpAddr>) {
         let ttl = if resolved.is_some() {
             CACHE_TTL
@@ -75,16 +72,13 @@ impl DnsCacheState {
     }
 }
 
-/// How a caller takes part in a lookup: served from cache, waiting on another caller's query,
-/// or running the query itself.
 enum LookupRole {
     Hit(Option<IpAddr>),
     Wait(watch::Receiver<LookupResult>),
     Lead(watch::Sender<LookupResult>),
 }
 
-/// Clears the in-flight marker when the leading lookup ends, including when its future is
-/// cancelled mid-query, so the domain is never left permanently "in flight".
+// Clears the in-flight marker on drop (including cancellation) so the domain is never left stuck.
 struct InFlightGuard<'a> {
     cache: &'a Mutex<DnsCacheState>,
     key: String,
@@ -96,9 +90,6 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
-/// Bounded LRU DNS resolver for lazy GeoIP / IP-rule evaluation on Fake-IP domains.
-/// Supports both `SocketProtector`-protected UDP/53 and DoH (`DnsTransport`), with
-/// transaction-id/QR/question validation, short negative caching, and in-flight de-dup.
 pub struct LazyDnsResolver {
     transport: Arc<dyn DnsTransport>,
     cache: Mutex<DnsCacheState>,
@@ -188,6 +179,10 @@ impl LazyDnsResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dns::{
+        DNS_CLASS_IN, DNS_FLAG_QR, DNS_FLAG_RA, DNS_FLAG_RD, DNS_QNAME_POINTER, DNS_RCODE_NOERROR,
+        DNS_TYPE_A, IPV4_RDATA_LEN,
+    };
     use std::sync::atomic::AtomicUsize;
 
     struct MockDnsTransport {
@@ -218,14 +213,14 @@ mod tests {
                 r[0..2].copy_from_slice(&tx_id.to_be_bytes());
                 r
             };
-            resp[2] = 0x81; // QR=1, RD=1
-            resp[3] = 0x80; // RA=1, NOERROR
-            resp[6..8].copy_from_slice(&1u16.to_be_bytes()); // ANCOUNT=1
-            resp.extend_from_slice(&[0xC0, 0x0C]);
-            resp.extend_from_slice(&1u16.to_be_bytes());
-            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp[2] = DNS_FLAG_QR | DNS_FLAG_RD;
+            resp[3] = DNS_FLAG_RA | DNS_RCODE_NOERROR;
+            resp[6..8].copy_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&DNS_QNAME_POINTER);
+            resp.extend_from_slice(&DNS_TYPE_A.to_be_bytes());
+            resp.extend_from_slice(&DNS_CLASS_IN.to_be_bytes());
             resp.extend_from_slice(&60u32.to_be_bytes());
-            resp.extend_from_slice(&4u16.to_be_bytes());
+            resp.extend_from_slice(&IPV4_RDATA_LEN.to_be_bytes());
             resp.extend_from_slice(&ip.octets());
             Ok(resp)
         }
@@ -273,7 +268,6 @@ mod tests {
         assert_eq!(r2, None);
         assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
 
-        // Negative-cached: subsequent lookup should not hit transport again.
         assert_eq!(resolver.resolve_a("unreachable.test").await, None);
         assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
     }
@@ -295,7 +289,6 @@ mod tests {
         leader.abort();
         let _ = leader.await;
 
-        // A subsequent lookup for the same domain must succeed instead of hanging/failing forever.
         assert_eq!(
             resolver.resolve_a("cancelled.test").await,
             Some(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)))

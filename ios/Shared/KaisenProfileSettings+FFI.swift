@@ -3,7 +3,6 @@ import Foundation
 // KaisenWidget compiles this file but does not link KaisenFFI.
 #if !KAISEN_WIDGET
 extension StoredProxyProfile {
-    /// `nameByID` must come from `uniqueFfiNames()` on a list that contains this profile.
     func toFfiProfile(nameByID: [UUID: String]) -> ProxyProfile {
         let trimmedDoh = dohURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return ProxyProfile(
@@ -21,8 +20,8 @@ extension StoredProxyProfile {
 }
 
 extension Array where Element == StoredProxyProfile {
-    /// Builds deterministic, collision-free FFI profile names so duplicate display names
-    /// (e.g. two blank-named profiles for the same host) never fail core config validation.
+    // Disambiguate duplicate display names (e.g. blank names for the same host) so core config
+    // validation never fails.
     func uniqueFfiNames() -> [UUID: String] {
         var result: [UUID: String] = [:]
         var used: Set<String> = []

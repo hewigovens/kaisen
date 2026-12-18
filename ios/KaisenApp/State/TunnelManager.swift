@@ -151,7 +151,7 @@ final class TunnelManager {
             guard let self else { return }
             if self.status != .disconnected {
                 await self.disconnect()
-                // Wait up to 3s for NEPacketTunnelProvider teardown before reconnecting.
+                // Wait for NEPacketTunnelProvider teardown so reconnect does not race with stop.
                 for _ in 0..<60 {
                     if Task.isCancelled || self.status == .disconnected { break }
                     try? await Task.sleep(nanoseconds: 50_000_000)
@@ -167,10 +167,9 @@ final class TunnelManager {
         }
     }
 
-    /// Switches the active proxy profile and reconnects when the tunnel is up. A reconnect in
-    /// flight counts as up, since its status passes through `.disconnected`.
     func selectProxyProfile(_ id: UUID?) {
         guard settings.selectedProxyProfileID != id else { return }
+        // A reconnect in flight passes through .disconnected, so count it as active.
         let wasActive = isConnectedOrConnecting || reconnectTask != nil
         settings.selectedProxyProfileID = id
         saveSettings()
@@ -215,7 +214,6 @@ final class TunnelManager {
         }
     }
 
-    /// Push On Demand rule changes to the saved VPN profile without starting the tunnel.
     func syncOnDemandPreferences() async {
         settings.save()
         guard let mgr = manager else { return }

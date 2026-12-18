@@ -5,7 +5,6 @@ use kaisen_settings::{ProxyProtocol, RuleActionKind, RuleKind};
 
 #[test]
 fn test_proxy_chain_topological_build_and_cycle_detection() {
-    // Valid 2-hop chain declared out of order (exit listed before entry).
     let mut cfg = base_config();
     cfg.default_proxy = None;
     cfg.proxy_profiles = vec![
@@ -15,7 +14,6 @@ fn test_proxy_chain_topological_build_and_cycle_detection() {
     cfg.default_proxy_name = Some("us-exit".to_string());
     assert!(build_routing(&cfg, None).is_ok());
 
-    // Cycle a -> b -> a must be rejected.
     let mut cycle_cfg = base_config();
     cycle_cfg.default_proxy = None;
     cycle_cfg.proxy_profiles = vec![
@@ -25,7 +23,6 @@ fn test_proxy_chain_topological_build_and_cycle_detection() {
     cycle_cfg.default_proxy_name = Some("a".to_string());
     assert!(build_routing(&cycle_cfg, None).is_err());
 
-    // Unknown dialer must be rejected.
     let mut missing_cfg = base_config();
     missing_cfg.default_proxy = None;
     missing_cfg.proxy_profiles = vec![sample_proxy("a", "a.example.com", Some("ghost"))];
@@ -67,7 +64,6 @@ fn test_rules_and_geoip_compilation() {
 
 #[test]
 fn test_http3_proxy_profile_and_chaining_rules() {
-    // Standalone HTTP/3, Auto, and HTTP/2 exit chained over HTTP/3 entry should succeed.
     let mut h3_entry = sample_proxy("jp-h3", "jp.example.com", None);
     h3_entry.protocol = ProxyProtocol::Http3;
     let mut auto_proxy = sample_proxy("sg-auto", "sg.example.com", None);
@@ -80,7 +76,6 @@ fn test_http3_proxy_profile_and_chaining_rules() {
     cfg.default_proxy_name = Some("sg-auto".to_string());
     assert!(build_routing(&cfg, None).is_ok());
 
-    // HTTP/3 profile with dialer_proxy must be rejected (QUIC uses UDP).
     let mut bad_h3 = sample_proxy("bad-h3", "us.example.com", Some("jp-h3"));
     bad_h3.protocol = ProxyProtocol::Http3;
     let mut bad_cfg = base_config();

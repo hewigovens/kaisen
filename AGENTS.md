@@ -54,7 +54,7 @@ Reserve workspace-wide checks (`cargo fmt --all -- --check`, `cargo clippy --wor
 
 Re-read the **whole diff**, not just the last edit, and run two rounds:
 
-1. **Dedupe and simplify:** delete dead code/imports/flags; reuse nearby helpers/patterns; flatten nesting; cut comments that restate code; fix stale doc comments.
+1. **Dedupe and simplify:** delete dead code/imports/flags; reuse nearby helpers/patterns; flatten nesting; delete every comment (including doc comments) that is not a non-obvious *why*.
 2. **Repeat on the result** as if reviewing a stranger's patch. Stop when a round changes nothing, then re-run affected validation.
 
 ### Sweep & divergent check
@@ -67,7 +67,7 @@ Re-read the **whole diff**, not just the last edit, and run two rounds:
 1. **Pure-Rust core** — Networking, routing, DNS, proxy framing, and Tailscale live in Rust (`crates/`). Native shells (SwiftUI / Jetpack Compose) render state and manage OS VPN lifecycles.
 2. **Single source of truth across FFI** — Define domain enums/records once in core crates (e.g. `kaisen_settings::ProxyProtocol`) and expose them via UniFFI 0.33 `#[uniffi::remote(Enum)]` / `#[uniffi::remote(Record)]` in `crates/ffi-bridge`. Extend generated types directly in Swift and Kotlin instead of duplicating enums.
 3. **Respect the 50 MB iOS ceiling** — Keep `NEPacketTunnelProvider` memory compact: bounded pools/caches, minimal dependencies (`default-features = false`), and `worker_threads(2)`.
-4. **Comments explain the why** — Default to no comment. Comment only non-obvious *why* (RFC quirks, platform constraints, invariants); never restate code or narrate fixes.
+4. **No comments unless there is a *why* to keep** — Leave no code comments by default, including doc comments (`///`, `//!`, `/** */`), field descriptions, section headers, and test narratives. Prefer named constants over comments that explain magic numbers. Add or keep a comment only when it explains a non-obvious *why* the code cannot express on its own (OS/platform quirks, RFC or wire-format constraints, `SAFETY:` proofs, subtle security or concurrency invariants, non-obvious trade-offs). Never summarize *what* code does, restate names/types, or narrate fixes.
 5. **Test behavior, essentials only** — Add focused unit/integration tests for protocol framing, routing, and FFI wiring; verify live transports with `kaisen-cli` when protocol wire format changes.
 
 ## Code Organization

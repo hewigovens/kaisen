@@ -1,5 +1,6 @@
 use super::framing::{
     encode_varint, qpack_literal_static_name, read_frame_header, H3_FRAME_DATA, H3_FRAME_HEADERS,
+    QPACK_INDEXED_STATIC, QPACK_STATIC_PREFIX, QPACK_STATIC_STATUS_200,
 };
 use super::H3ProxyOutbound;
 use crate::test_support::{local_proxy_config, quic_server_config, self_signed_tls};
@@ -12,8 +13,11 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const BASIC_USER_PASS: &str = "Basic dXNlcjpwYXNz";
-/// QPACK field section holding only `:status: 200` (static table index 25).
-const STATUS_200: [u8; 3] = [0x00, 0x00, 0xd9];
+const STATUS_200: [u8; 3] = [
+    QPACK_STATIC_PREFIX[0],
+    QPACK_STATIC_PREFIX[1],
+    QPACK_INDEXED_STATIC | QPACK_STATIC_STATUS_200 as u8,
+];
 
 fn frame(frame_type: u64, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 8);
@@ -34,7 +38,6 @@ fn example_com() -> TargetAddr {
     TargetAddr::Domain("example.com".to_string(), 443)
 }
 
-/// Answers `CONNECT` with 200 (or 407 on bad credentials) and echoes every DATA frame.
 async fn echo_stream(
     expected_auth: Option<&'static str>,
     mut send: quinn::SendStream,
@@ -46,8 +49,8 @@ async fn echo_stream(
     let authorized =
         expected_auth.is_none_or(|auth| headers.windows(auth.len()).any(|w| w == auth.as_bytes()));
     if !authorized {
-        let mut status_407 = vec![0x00, 0x00];
-        qpack_literal_static_name(&mut status_407, 25, b"407");
+        let mut status_407 = QPACK_STATIC_PREFIX.to_vec();
+        qpack_literal_static_name(&mut status_407, QPACK_STATIC_STATUS_200, b"407");
         let _ = send.write_all(&frame(H3_FRAME_HEADERS, &status_407)).await;
         let _ = send.finish();
         return;

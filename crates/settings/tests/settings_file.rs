@@ -93,7 +93,6 @@ fn with_passkey(file: &Saved) -> Saved {
     .unwrap()
 }
 
-/// The settings a device that has never synced ends up with.
 fn join(data: &[u8], credential: &Credential) -> SyncedSettings {
     let synced = sync(data, credential, None, &local(settings())).unwrap();
     assert!(synced.data.is_none());
@@ -152,7 +151,6 @@ fn an_edit_reaches_every_device() {
     assert!(settled.data.is_none() && settled.settings.is_none());
 }
 
-/// Otherwise a device that was offline would put back what another device changed or withdrew.
 #[test]
 fn a_device_that_missed_a_change_takes_it_instead_of_writing_over_it() {
     let file = new_file();
@@ -362,7 +360,6 @@ fn a_new_key_locks_out_the_old_one_however_far_the_old_file_went() {
         SettingsFileError::WrongCredential
     );
 
-    // A device that never saw the new key keeps writing the old file, past the new revision.
     let edit = local(edited(|settings| settings.bypass_jp = true));
     let mut stale = sync(&old.data, &file_key(&old), Some(&old.state), &edit).unwrap();
     stale = sync(
@@ -374,7 +371,6 @@ fn a_new_key_locks_out_the_old_one_however_far_the_old_file_went() {
     .unwrap();
     assert!(stale.state.revision > new.state.revision);
 
-    // The passphrase did not change, so it still opens that file.
     assert_eq!(
         error(sync(
             stale.data.as_ref().unwrap(),
@@ -425,8 +421,6 @@ fn a_competing_new_key_is_not_taken_for_the_trusted_one() {
     );
 }
 
-/// Storage can show one device an old copy, let it keep writing, and then offer the result to a
-/// device that has seen more, as a newer file.
 #[test]
 fn a_file_built_on_an_old_copy_does_not_undo_what_a_device_has_seen() {
     let file = new_file();
@@ -561,7 +555,6 @@ fn a_device_too_far_behind_has_to_join_again() {
     )
     .unwrap();
     let one_behind = current.state.clone();
-    // One more change than a file keeps track of.
     for write in 0..511 {
         let edit = local(edited(|settings| settings.bypass_cn = write % 2 == 0));
         current = sync(
@@ -627,8 +620,6 @@ fn a_passkey_is_added_only_by_a_device_holding_the_current_settings() {
     let changed = local(edited(|settings| settings.tailscale.auth_key = None));
     let current = sync(&file.data, &file_key(&file), Some(&file.state), &changed).unwrap();
 
-    // Otherwise the state returned would claim this device holds settings it never took, and
-    // its next sync would write the withdrawn key back.
     assert_eq!(
         error(add_passkey(
             current.data.as_ref().unwrap(),
@@ -900,8 +891,8 @@ fn settings_from_a_newer_build_are_refused_rather_than_trimmed() {
     assert!(serde_json::from_value::<SyncedSettings>(json).is_err());
 }
 
-/// The version 1 compatibility fixture. Once a build that writes files has shipped, a failure
-/// here means existing files no longer open: add a format version instead of updating it.
+// Once a build that writes files has shipped, a failure here means existing files no longer open:
+// add a format version instead of regenerating v1.kaisen.
 #[test]
 fn version_1_files_still_open() {
     let data = include_bytes!("data/v1.kaisen");

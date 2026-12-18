@@ -9,10 +9,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Encrypts/decrypts short secrets (Tailscale auth key, proxy passwords) using a
- * hardware-backed AES-256-GCM key stored in AndroidKeyStore.
- */
 internal object SecretBox {
     private const val PROVIDER = "AndroidKeyStore"
     private const val ALIAS = "dev.hewig.kaisen.secrets.v1"

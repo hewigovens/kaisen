@@ -31,8 +31,8 @@ struct ToggleTunnelIntent: AppIntent {
         }
     }
 
-    /// Waits briefly for NEVPNStatus to settle so WidgetKit's post-intent reload renders the
-    /// final state instead of getting stuck on "Connecting"/"Disconnecting".
+    // Wait for NEVPNStatus to settle so WidgetKit's reload renders the final state instead of
+    // getting stuck on "Connecting"/"Disconnecting".
     private func waitForStatusToSettle(_ manager: NETunnelProviderManager, connecting: Bool) async {
         // A start still reports .disconnected until .connecting begins, so .disconnected only
         // means the start failed once .connecting has been seen.

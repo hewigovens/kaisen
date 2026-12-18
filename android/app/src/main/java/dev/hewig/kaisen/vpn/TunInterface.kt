@@ -33,7 +33,7 @@ internal fun VpnService.establishTun(localhostCidr: String): ParcelFileDescripto
     return builder.establish() ?: error("VPN permission was revoked.")
 }
 
-/** Returns the network address and prefix length; `addRoute` rejects addresses with host bits set. */
+// `addRoute` rejects addresses with host bits set.
 private fun parseCidr(cidr: String): Pair<String, Int> {
     val parts = cidr.trim().split("/")
     require(parts.size == 2) { "Invalid Localhost CIDR: $cidr" }

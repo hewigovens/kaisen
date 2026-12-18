@@ -67,7 +67,6 @@ fn action(
         RuleActionKind::Tailnet => RuleAction::Tailnet,
         RuleActionKind::Reject => RuleAction::Reject,
         RuleActionKind::Proxy => {
-            // A blank target means the default proxy.
             let target = non_blank(config.target_proxy.as_deref()).unwrap_or_default();
             if !target.is_empty() && !named_proxies.contains_key(target) {
                 return Err(KaisenError::invalid_config(format!(
@@ -79,8 +78,6 @@ fn action(
     })
 }
 
-/// Loads only the countries the rules reference. A missing or unreadable database is not fatal:
-/// GeoIP rules are skipped and the rest still apply.
 fn load_geoip(geoip_db_path: Option<&str>, rules: &[RoutingRule]) -> Option<GeoIpTable> {
     let countries = CompiledRuleSet::referenced_countries(rules);
     if countries.is_empty() {

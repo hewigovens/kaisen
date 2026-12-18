@@ -9,18 +9,15 @@ const ALPN_H2: &[u8] = b"h2";
 
 pub(crate) type TlsStream<S> = tokio_rustls::client::TlsStream<S>;
 
-/// TLS client for the TCP transports. It owns every call into the TLS library, so replacing the
-/// library changes only this module.
+// Owns every call into the TLS library so replacing it changes only this module.
 pub(crate) struct TlsConnector(tokio_rustls::TlsConnector);
 
 impl TlsConnector {
-    /// Trusts `custom_roots`, or else the bundled WebPKI roots.
     pub(crate) fn new(custom_roots: Option<&Arc<RootCertStore>>) -> io::Result<Self> {
         let config = webpki::client_config(custom_roots, ALPN_H2)?;
         Ok(Self(tokio_rustls::TlsConnector::from(Arc::new(config))))
     }
 
-    /// Handshakes as `sni` and fails unless the server negotiates ALPN `h2`.
     pub(crate) async fn connect<S>(&self, sni: &str, stream: S) -> io::Result<TlsStream<S>>
     where
         S: AsyncRead + AsyncWrite + Unpin,

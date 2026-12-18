@@ -232,7 +232,6 @@ struct KaisenProfileSettings: Codable, Equatable {
     var customRules: [StoredRoutingRule]
     var connectOnDemand: Bool
     var trustedSSIDs: [String]
-    /// Reveals Localhost on iOS; see `localhostEnabled`.
     var developerMode: Bool
 
     init(
@@ -279,13 +278,12 @@ struct KaisenProfileSettings: Codable, Equatable {
         developerMode = try c.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
     }
 
-    /// While this is off the tunnel runs without the loopback bridge and its addresses. Always
-    /// off on macOS: apps there reach loopback directly, and `developerMode` can still arrive
-    /// through iCloud sync from an iPhone.
     var localhostEnabled: Bool {
         #if os(iOS)
         developerMode
         #else
+        // Always off on macOS: apps reach loopback directly, and developerMode can still arrive
+        // via iCloud sync from an iPhone.
         false
         #endif
     }
@@ -317,7 +315,6 @@ struct KaisenProfileSettings: Codable, Equatable {
         return ssids.isEmpty ? "On" : "On · \(ssids.count) Wi-Fi"
     }
 
-    /// Returns whether the selected profile was among those removed.
     @discardableResult
     mutating func removeProxyProfiles(ids: Set<UUID>) -> Bool {
         let wasSelected = selectedProxyProfileID.map { ids.contains($0) } ?? false

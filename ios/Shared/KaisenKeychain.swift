@@ -12,12 +12,6 @@ enum KaisenKeychainError: LocalizedError {
     }
 }
 
-/// Minimal Keychain wrapper for storing proxy passwords and Tailscale auth keys
-/// instead of persisting secrets in plaintext `UserDefaults`.
-///
-/// Secrets are always written locally (App Group Keychain, `ThisDeviceOnly`) so
-/// `NEPacketTunnelProvider` works offline. When `syncToiCloud` is enabled, secrets
-/// are also mirrored into Apple's end-to-end encrypted iCloud Keychain.
 enum KaisenKeychain {
     enum Scope {
         case localOnly
@@ -38,6 +32,7 @@ enum KaisenKeychain {
             return
         }
         guard let data = value.data(using: .utf8) else { return }
+        // Always write a ThisDeviceOnly local copy so NEPacketTunnelProvider works offline.
         if !saveItem(
             data,
             query: localBaseQuery(account: account, useAccessGroup: true),
@@ -58,8 +53,6 @@ enum KaisenKeychain {
         }
     }
 
-    /// Loads a secret, throwing `KaisenKeychainError.interactionNotAllowed` when the
-    /// Keychain is locked (e.g. On Demand start before first unlock).
     static func load(account: String, scope: Scope = .localThenCloud) throws -> String? {
         let local = [
             localBaseQuery(account: account, useAccessGroup: true),

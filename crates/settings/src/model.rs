@@ -7,8 +7,6 @@ use std::collections::HashSet;
 //
 // The types holding secrets have no `Debug`, so they cannot end up in a log by accident.
 
-/// The settings every platform understands, as stored in the file. Platform-only ones (On Demand,
-/// trusted Wi-Fi, Developer mode) stay on the device.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SyncedSettings {
@@ -26,7 +24,6 @@ pub struct SyncedSettings {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SyncedProxy {
-    /// UUID. Any case is accepted from a device; files hold lowercase.
     pub id: String,
     pub name: String,
     pub host: String,
@@ -34,7 +31,6 @@ pub struct SyncedProxy {
     pub protocol: ProxyProtocol,
     pub sni: String,
     pub username: String,
-    /// Empty when the proxy has none.
     pub password: String,
     pub dialer_proxy_id: Option<String>,
     pub doh_url: String,
@@ -55,8 +51,7 @@ pub struct SyncedRule {
 pub struct SyncedTailscale {
     pub enabled: bool,
     pub proxy_id: Option<String>,
-    /// The key every device shares, or `None` when each keeps its own: a single-use key fails on
-    /// a second device.
+    // None when each device keeps its own: a single-use key fails on a second device.
     pub auth_key: Option<String>,
 }
 
@@ -85,26 +80,21 @@ pub enum RuleActionKind {
     Reject,
 }
 
-/// Transport protocol for an HTTP `CONNECT` proxy profile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProxyProtocol {
     #[default]
     Http2,
     Http3,
-    /// Prefer HTTP/3 (QUIC), transparently falling back to HTTP/2 when QUIC is unavailable.
     Auto,
 }
 
-/// A device's settings, with the secrets it could not read from its own storage. Writing an
-/// unreadable secret as empty would erase it for every device, so those are named here and taken
-/// from the file instead.
+// Unreadable secrets are named here and filled from the file instead of written as empty,
+// which would erase them for every device.
 #[derive(Clone)]
 pub struct LocalSettings {
     pub settings: SyncedSettings,
-    /// IDs of the proxies whose password this device could not read.
     pub unreadable_passwords: Vec<String>,
-    /// The Tailscale key is shared but this device could not read it.
     pub auth_key_unreadable: bool,
 }
 
@@ -113,7 +103,6 @@ impl LocalSettings {
         self.auth_key_unreadable || !self.unreadable_passwords.is_empty()
     }
 
-    /// The settings to write, with each unreadable secret taken from `file`.
     pub(crate) fn resolved(
         &self,
         file: Option<&SyncedSettings>,
@@ -141,9 +130,9 @@ impl LocalSettings {
 }
 
 impl SyncedSettings {
-    /// Puts every ID in lowercase, since Apple writes uppercase and Android compares them as
-    /// text. Refuses malformed or duplicate IDs, and references to a proxy that is not there: a
-    /// rule whose proxy is gone would quietly send its traffic through the default one.
+    // Apple writes uppercase UUIDs while Android compares them as text; dangling proxy
+    // references are refused because a rule whose proxy is gone would quietly fall back to the
+    // default proxy.
     pub(crate) fn canonicalized(mut self) -> Result<Self, SettingsFileError> {
         for proxy in &mut self.proxies {
             proxy.id = canonical_id(&proxy.id)?;
@@ -178,8 +167,7 @@ impl SyncedSettings {
 }
 
 impl SyncedProxy {
-    /// Whether a password saved for `other` is still meant for this server and account. A
-    /// password must not follow a profile to a different one.
+    // A saved password must not follow a profile to a different server or account.
     fn same_destination(&self, other: &Self) -> bool {
         let same_name = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         same_name(&self.host, &other.host)

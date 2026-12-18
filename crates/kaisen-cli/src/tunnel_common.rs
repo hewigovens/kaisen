@@ -4,8 +4,6 @@ use std::error::Error;
 use std::thread;
 use std::time::Duration;
 
-/// Engine config for `kaisen tunnel`: the env proxy, when set, carries both internet and
-/// tailnet traffic.
 pub fn config_from_env(tailscale_hostname: &str) -> Result<KaisenConfig, Box<dyn Error>> {
     let default_proxy = ProxyEnv::load()?.map(|proxy| proxy.profile("proxy"));
     Ok(KaisenConfig {

@@ -2,12 +2,10 @@ use kaisen_ffi::{ProxyProfile, ProxyProtocol};
 use std::env;
 use std::error::Error;
 
-/// An environment variable that is set and not empty.
 pub fn var(key: &str) -> Option<String> {
     env::var(key).ok().filter(|s| !s.is_empty())
 }
 
-/// The proxy every subcommand talks to, read from `KAISEN_PROXY_*` (shell or `.env`).
 pub struct ProxyEnv {
     pub host: String,
     pub port: u16,
@@ -19,7 +17,6 @@ pub struct ProxyEnv {
 }
 
 impl ProxyEnv {
-    /// `Ok(None)` when no proxy host is configured.
     pub fn load() -> Result<Option<Self>, Box<dyn Error>> {
         let Some(host) = var("KAISEN_PROXY_HOST") else {
             return Ok(None);

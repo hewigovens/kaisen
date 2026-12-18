@@ -7,13 +7,10 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-/// Where a flow goes: the kind of route, the outbound that dials it, and the address to dial.
 pub type Route = (RouteKind, Arc<dyn Outbound>, TargetAddr);
 
 pub struct Router {
     config: RouterConfig,
-    /// `None` turns Localhost off: nothing routes to the loopback bridge and the tunnel loop
-    /// skips the L3 reflector.
     localhost: Option<Arc<dyn Outbound>>,
     tailnet: Arc<dyn Outbound>,
     proxy: Arc<dyn Outbound>,
@@ -59,9 +56,6 @@ impl Router {
         self.localhost.is_some()
     }
 
-    /// Classifies a destination without resolving anything: built-in routes, then compiled
-    /// rules, then the default proxy. [`Self::route_async`] additionally applies IP rules to
-    /// Fake-IP domains.
     pub fn decide(&self, dst_ip: IpAddr, domain: Option<&str>, dst_port: u16) -> RouteKind {
         if let Some(kind) = self.builtin_kind(dst_ip, domain, dst_port) {
             return kind;
@@ -74,8 +68,6 @@ impl Router {
         }
     }
 
-    /// Picks the outbound and dial target for a flow, or `None` when it must be rejected.
-    /// IP rules (CIDR / GeoIP) also apply to Fake-IP domains, via a lazy DNS lookup.
     pub async fn route_async(
         &self,
         dst_ip: IpAddr,
@@ -90,7 +82,6 @@ impl Router {
                 RouteKind::Direct => &self.direct,
                 RouteKind::Proxy => &self.proxy,
             };
-            // Localhost targets the virtual address itself; its outbound maps it to loopback.
             let target = if kind == RouteKind::Localhost {
                 TargetAddr::Ip(SocketAddr::new(dst_ip, dst_port))
             } else {
@@ -116,8 +107,6 @@ impl Router {
         }
     }
 
-    /// Routes that always win over user rules: the virtual DNS address, Localhost, the tailnet,
-    /// and LAN ranges / bypass domains.
     fn builtin_kind(
         &self,
         dst_ip: IpAddr,
@@ -150,8 +139,6 @@ impl Router {
         None
     }
 
-    /// For a Fake-IP destination, resolves the real address when an IP rule could outrank
-    /// `fast_match`, and returns that rule's action with the address if it does.
     async fn lazy_ip_match(
         &self,
         fast_match: Option<(u32, &RuleAction)>,

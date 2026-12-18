@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio::task::AbortHandle;
 use tracing::trace;
 
-/// Compact per-socket buffers to keep iOS NEPacketTunnelProvider RSS < 15 MB.
+// Compact per-socket buffers to keep iOS NEPacketTunnelProvider RSS < 15 MB.
 pub const TCP_RX_BUF_SIZE: usize = 16 * 1024;
 pub const TCP_TX_BUF_SIZE: usize = 16 * 1024;
 pub(super) const MAX_TCP_SESSIONS: usize = 256;
@@ -40,8 +40,8 @@ struct TcpSession {
 }
 
 impl TcpSession {
-    /// Hands bytes the client sent to the bridge, taking no more than the outbound byte budget
-    /// allows so a slow upstream closes the client's TCP window instead of growing a queue.
+    // Cap reads to the outbound byte budget so a slow upstream closes the client's TCP window
+    // instead of growing an unbounded queue.
     fn forward_client_data(&self, sock: &mut tcp::Socket) {
         let Some(tx) = &self.to_outbound else {
             return;
@@ -70,7 +70,6 @@ impl TcpSession {
         });
     }
 
-    /// Writes queued upstream bytes into the socket and returns their budget to the bridge.
     fn deliver_outbound_data(&mut self, sock: &mut tcp::Socket) {
         while sock.can_send() {
             let Some(front) = self.pending_to_tun.front_mut() else {
@@ -90,7 +89,6 @@ impl TcpSession {
     }
 }
 
-/// Manages active `smoltcp` TCP sockets and their async outbound bridge tasks.
 pub(super) struct TcpRelay<'a> {
     pub(super) sockets: SocketSet<'a>,
     active_flows: HashMap<TcpFlowKey, SocketHandle>,
@@ -192,7 +190,6 @@ impl TcpRelay<'_> {
         }
     }
 
-    /// Pump data between `smoltcp` TCP sockets and outbound bridges, reaping closed/stale sockets.
     pub(super) fn pump(&mut self) {
         let mut closed_handles = Vec::new();
         for (&handle, sess) in self.sessions.iter_mut() {
@@ -240,8 +237,6 @@ impl TcpRelay<'_> {
     }
 }
 
-/// A socket listening on exactly the flow's destination, so smoltcp completes the handshake
-/// for this SYN.
 fn listening_socket(flow_key: TcpFlowKey) -> Option<tcp::Socket<'static>> {
     let rx_buf = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF_SIZE]);
     let tx_buf = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF_SIZE]);

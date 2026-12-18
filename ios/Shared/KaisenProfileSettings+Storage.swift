@@ -47,8 +47,6 @@ extension KaisenProfileSettings {
     }
 }
 
-// Secrets are persisted only in the Keychain: every encoded copy (UserDefaults,
-// providerConfiguration, iCloud KVS) is redacted first and re-hydrated after decoding.
 extension KaisenProfileSettings {
     private static let tailscaleAuthKeyAccount = "tailscale.authKey"
     private static func proxyPasswordAccount(id: UUID) -> String {
@@ -125,11 +123,9 @@ extension KaisenProfileSettings {
         }
     }
 
-    /// The markers once these settings replace `previous`: secrets that edit emptied are added,
-    /// and secrets that are set again or whose profile is gone are dropped. Only a secret that
-    /// was set before counts as emptied, because an empty one may just never have been hydrated.
     func clearedSecretAccounts(updating markers: Set<String>, since previous: KaisenProfileSettings) -> Set<String> {
         let previousSecrets = previous.secretsByAccount
+        // Only a secret that was set before counts as emptied; an empty one may never have been hydrated.
         let cleared = secretsByAccount.filter { account, secret in
             secret.isEmpty && (markers.contains(account) || previousSecrets[account]?.isEmpty == false)
         }
@@ -144,9 +140,8 @@ extension KaisenProfileSettings {
         }
     }
 
-    /// Takes over the markers of a newer synced copy and deletes the local secrets they name.
-    /// The iCloud copies are left to the device that cleared them: one found here may already
-    /// be a newer value whose envelope has not arrived yet.
+    // Leave iCloud copies to the device that cleared them: one found here may already be a newer
+    // value whose envelope has not arrived yet.
     static func adoptClearedSecretAccounts(_ accounts: Set<String>) {
         for account in accounts {
             KaisenKeychain.delete(account: account)

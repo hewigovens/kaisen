@@ -39,9 +39,6 @@ impl TailscaleOutbound {
         }
     }
 
-    /// Route Tailscale controlplane and DERP TCP connections through an upstream
-    /// [`Outbound`] (for example, an `H2ProxyOutbound` when DERP is blocked, or a
-    /// `SocketProtector`-wrapped `DirectOutbound` on Android).
     pub fn with_transport_dialer(mut self, dialer: Option<Arc<dyn Outbound>>) -> Self {
         self.transport_dialer = dialer;
         self
@@ -76,8 +73,6 @@ impl TailscaleOutbound {
         }
     }
 
-    /// Returns `Some("tailscale lock sign nodekey:...")` when Tailnet Lock is detected
-    /// on the tailnet and this device has not yet been signed.
     pub fn tailnet_lock_command(&self) -> Option<String> {
         self.lock_sign_command.lock().ok().and_then(|g| g.clone())
     }
@@ -96,8 +91,8 @@ impl TailscaleOutbound {
             return;
         }
 
-        // Confirm Tailnet Lock is actually enabled on this tailnet by checking whether
-        // the target peer (or any peer with a default route) carries a key signature.
+        // An unsigned self-node alone does not mean Tailnet Lock is enabled; check whether the
+        // target peer carries a key signature.
         let mut peer_signed = false;
         if let Some(ip) = peer_ip {
             if let Ok(Ok(Some(peer))) = tokio::time::timeout(

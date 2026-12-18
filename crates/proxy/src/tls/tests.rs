@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
-/// Handshakes with a TLS server offering `alpn`, whose certificate is self-signed for `localhost`.
 async fn connect_to_self_signed(trust_server: bool, sni: &str, alpn: &[&[u8]]) -> io::Result<()> {
     let (mut tls, roots) = self_signed_tls();
     tls.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();

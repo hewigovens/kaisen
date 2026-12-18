@@ -38,8 +38,6 @@ sealed interface UpdateState {
     data class CheckFailed(val message: String) : UpdateState
     data class Available(override val release: Release, val error: String? = null) : UpdateState
     data class Downloading(override val release: Release, val progress: Float = 0f) : UpdateState
-
-    /** [dialog] asks the user to approve the update, when Android wants that. */
     data class Installing(
         override val release: Release,
         val sessionId: Int,
@@ -48,12 +46,8 @@ sealed interface UpdateState {
     ) : UpdateState
 }
 
-/**
- * Updates the sideloaded APK from GitHub Releases. Android only replaces the app with an APK
- * signed by the same key, and that check is what authenticates a download.
- *
- * State changes hands only on the main thread, so a cancelled attempt can never be committed.
- */
+// Android only replaces the app with an APK signed by the same key, which authenticates downloads.
+// State mutates on the main thread only so a cancelled attempt can never be committed.
 object Updater {
     private const val RELEASES_URL = "https://api.github.com/repos/hewigovens/kaisen/releases?per_page=10"
     private const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
@@ -61,7 +55,7 @@ object Updater {
     private const val LAST_UP_TO_DATE = "lastUpToDate"
     private const val RECONNECT_BUILD = "reconnectBuild"
 
-    /** A debug build is signed with a different key, so Android would reject every release APK. */
+    // A debug build is signed with a different key, so Android would reject every release APK.
     val enabled = !BuildConfig.DEBUG
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,7 +70,7 @@ object Updater {
     fun setAutoCheck(context: Context, enabled: Boolean) =
         prefs(context).edit().putBoolean(AUTO_CHECK, enabled).apply()
 
-    /** Only an up-to-date answer counts as the daily check, so a found update shows on every launch. */
+    // Only an up-to-date answer counts as the daily check, so a found update shows on every launch.
     fun checkIfDue(context: Context) {
         if (!enabled) return
         when (status.value) {
@@ -88,7 +82,6 @@ object Updater {
         if (autoCheck(context) && elapsed !in 0 until CHECK_INTERVAL_MS) check(context, quiet = true)
     }
 
-    /** A quiet check leaves an update already on offer on screen while it is refreshed. */
     fun check(context: Context, quiet: Boolean = false) {
         val app = context.applicationContext
         val shown = status.value.takeIf { quiet && it is UpdateState.Available } ?: UpdateState.Checking
@@ -152,12 +145,11 @@ object Updater {
         }
     }
 
-    /** From commit on, only Android's own dialog can still call the install off. */
+    // From commit on, only Android's own dialog can still call the install off.
     fun cancel(context: Context) {
         (status.value as? UpdateState.Downloading)?.let { endAttempt(context, it.release) }
     }
 
-    /** Cancelling the attempt also abandons its installer session. */
     private fun endAttempt(context: Context, release: Release, error: String? = null) {
         attempt?.cancel()
         prefs(context).edit().remove(RECONNECT_BUILD).apply()
@@ -199,7 +191,7 @@ object Updater {
         }
     }
 
-    /** Replacing the app kills a running tunnel; only always-on VPN is restarted by Android itself. */
+    // Replacing the app kills a running tunnel; only always-on VPN is restarted by Android itself.
     internal fun onAppReplaced(context: Context) {
         val reconnect = prefs(context).getInt(RECONNECT_BUILD, 0) == BuildConfig.VERSION_CODE
         prefs(context).edit().remove(RECONNECT_BUILD).apply()
@@ -213,7 +205,6 @@ object Updater {
         prefs(context).edit().putInt(RECONNECT_BUILD, if (connected) release.build else 0).commit()
     }
 
-    /** Drops what an attempt left behind when its process died. */
     private fun discardLeftovers(context: Context) {
         val installer = context.packageManager.packageInstaller
         installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -243,7 +234,7 @@ object Updater {
         }
     }
 
-    /** Android accepts a reinstall of the same version, so a mislabelled APK would be offered forever. */
+    // Android accepts a reinstall of the same version, so a mislabelled APK would be offered forever.
     private fun verify(context: Context, release: Release, apk: File) {
         val info = context.packageManager.getPackageArchiveInfo(apk.path, 0)
             ?: throw IOException("The download is not a valid APK.")

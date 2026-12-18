@@ -15,7 +15,7 @@
 
 ## Sweep & Ready to Publish
 
-1. Run two cleanup rounds over the entire diff (`jj --no-pager diff`), removing dead code, unused imports, and stale comments.
+1. Run two cleanup rounds over the entire diff (`jj --no-pager diff`), removing dead code, unused imports, and any comment that is not a non-obvious *why*.
 2. Fold fixes into the logical change (`jj --no-pager squash --into <change> <paths>`).
 3. Verify no unintended divergence: `jj --no-pager --ignore-working-copy log -r 'divergent()'`.
 4. Confirm all checks pass (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and relevant Apple/Android builds).

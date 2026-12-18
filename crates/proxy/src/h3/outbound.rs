@@ -22,18 +22,14 @@ const H3_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const H3_STREAM_WINDOW: u32 = 2 * 1024 * 1024;
 const H3_CONN_WINDOW: u32 = 4 * 1024 * 1024;
 const H3_UDP_SOCK_BUF_SIZE: usize = 2 * 1024 * 1024;
-/// Upper bound for QUIC MTU discovery. Some paths (e.g. a 1460-byte cloud MTU) pass the
-/// 1452-byte probe but then drop a share of full-size packets, which collapses the congestion
-/// window on upload; 1350 is the datagram size Chrome and Cloudflare use on the public internet.
+// Upper bound for QUIC MTU discovery. Some paths (e.g. a 1460-byte cloud MTU) pass the
+// 1452-byte probe but then drop a share of full-size packets, which collapses the congestion
+// window on upload; 1350 is the datagram size Chrome and Cloudflare use on the public internet.
 const H3_MAX_UDP_PAYLOAD: u16 = 1350;
 
-/// Why an H3 dial failed, so `AutoProxyOutbound` can tell a QUIC problem from a target problem.
 pub(crate) enum H3DialError {
-    /// The QUIC session is gone; a fresh one may still work.
     SessionDead(io::Error),
-    /// QUIC failed or went silent while the session still looks open.
     Transport(io::Error),
-    /// The proxy was reachable over QUIC, so the failure is its answer for this target.
     Target(io::Error),
 }
 
@@ -50,7 +46,7 @@ impl From<H3DialError> for io::Error {
 struct PooledH3 {
     endpoint: quinn::Endpoint,
     connection: quinn::Connection,
-    /// Must remain open (never finished) for the lifetime of the HTTP/3 connection (RFC 9114 §6.2.1).
+    // Must remain open (never finished) for the lifetime of the HTTP/3 connection (RFC 9114 §6.2.1).
     _control_send: quinn::SendStream,
 }
 
@@ -61,13 +57,6 @@ impl PooledH3 {
     }
 }
 
-/// Multiplexed HTTP/3 (QUIC) `CONNECT` proxy outbound (RFC 9114 §4.4).
-///
-/// Uses `quinn` directly with compact RFC 9114 + RFC 9204 (static QPACK) framing:
-/// - Strictly omits `:scheme` and `:path` on `CONNECT` (compatible with `quic-go/http3` / Liner / Caddy)
-/// - Sends client Control + `SETTINGS` and immediately opens `CONNECT` streams without waiting
-///   for server `SETTINGS` (saves 1 RTT, matching Liner's `dialer_http3.go`)
-/// - Protects the underlying UDP socket via `SocketProtector` before binding/sending
 pub struct H3ProxyOutbound {
     config: H2ProxyConfig,
     protector: Option<Arc<dyn SocketProtector>>,
@@ -138,8 +127,7 @@ impl H3ProxyOutbound {
     async fn establish_session(&self) -> io::Result<PooledH3> {
         let (endpoint, connection) = self.connect_first_reachable().await?;
 
-        // Open the HTTP/3 unidirectional Control Stream and send SETTINGS immediately
-        // without waiting for server SETTINGS (saves 1 RTT, matching Liner).
+        // Send SETTINGS without waiting for the server's SETTINGS to save 1 RTT (matching Liner).
         let mut control_send = connection
             .open_uni()
             .await
@@ -159,7 +147,6 @@ impl H3ProxyOutbound {
         })
     }
 
-    /// Tries each resolved proxy address in turn and returns the first QUIC connection.
     async fn connect_first_reachable(&self) -> io::Result<(quinn::Endpoint, quinn::Connection)> {
         let sni = self
             .config
@@ -399,8 +386,7 @@ fn transport_config() -> quinn::TransportConfig {
     transport
 }
 
-/// Reads and discards the server's unidirectional streams (Control / QPACK) so they never stall
-/// on flow control.
+// Drain server unidirectional streams (Control / QPACK) so they never stall on flow control.
 fn spawn_uni_stream_drain(connection: quinn::Connection, proxy_name: String) {
     tokio::spawn(async move {
         while let Ok(mut recv) = connection.accept_uni().await {

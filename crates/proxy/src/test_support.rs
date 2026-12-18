@@ -13,7 +13,6 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-/// Server TLS config for `localhost` plus the root store that trusts it. ALPN is left to the caller.
 pub(crate) fn self_signed_tls() -> (ServerConfig, Arc<RootCertStore>) {
     crate::ensure_crypto_provider();
     let cert = generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
@@ -37,7 +36,6 @@ pub(crate) fn quic_server_config(mut tls: ServerConfig) -> quinn::ServerConfig {
     ))
 }
 
-/// Client config for a mock proxy listening on `addr` with a [`self_signed_tls`] certificate.
 pub(crate) fn local_proxy_config(
     name: &str,
     addr: SocketAddr,
@@ -64,7 +62,6 @@ impl MockH2Server {
     }
 }
 
-/// Serves TLS + HTTP/2 on a loopback port, running `handle` as its own task for every request.
 pub(crate) async fn serve_h2<F, Fut>(mut tls: ServerConfig, handle: F) -> MockH2Server
 where
     F: Fn(Request<RecvStream>, SendResponse<Bytes>) -> Fut + Clone + Send + 'static,

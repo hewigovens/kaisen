@@ -5,10 +5,9 @@ use kaisen_vpn_core::outbound::ProxyServer;
 use rustls::RootCertStore;
 use std::sync::Arc;
 
-/// Sent on proxy and DoH requests so they blend in with ordinary browser traffic.
+// Sent on proxy and DoH requests so they blend in with ordinary browser traffic.
 pub(crate) const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-/// Flow-control window sizes for HTTP/2 streams and connections.
 pub const H2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024;
 pub const H2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024;
 
@@ -17,11 +16,9 @@ pub struct H2ProxyConfig {
     pub name: String,
     pub host: String,
     pub port: u16,
-    /// Optional SNI override; defaults to `host`.
     pub sni: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// Optional custom root certificate store (primarily for private CAs / testing).
     pub custom_roots: Option<Arc<RootCertStore>>,
 }
 

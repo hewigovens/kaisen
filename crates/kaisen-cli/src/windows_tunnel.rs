@@ -10,7 +10,7 @@ use std::thread;
 
 const ADAPTER_NAME: &str = "Kaisen";
 const TUNNEL_TYPE: &str = "Kaisen";
-const RING_CAPACITY: u32 = 0x40_0000; // 4 MiB ring buffer
+const RING_CAPACITY: u32 = 4 * 1024 * 1024;
 
 struct WintunDevice {
     session: Arc<wintun::Session>,
@@ -53,8 +53,7 @@ impl Drop for WintunDevice {
 }
 
 impl PacketDevice for WintunDevice {
-    /// Cancel-safe packet read: a single dedicated reader thread feeds a bounded `mpsc` channel,
-    /// so `tokio::select!` timeouts in `run_tunnel_loop` never drop or steal packets.
+    // Dedicated reader thread + bounded mpsc keeps reads cancel-safe for tokio::select!.
     async fn read_packet(&self, _scratch: &mut [u8]) -> io::Result<Vec<u8>> {
         let mut rx = self.rx.lock().await;
         match rx.recv().await {
@@ -95,7 +94,6 @@ fn configure_adapter(adapter: &wintun::Adapter) -> Result<(), Box<dyn std::error
         adapter.set_dns_servers(&[IpAddr::V4(Ipv4Addr::new(198, 18, 0, 2))])?;
     }
 
-    // The loopback bridge subnet needs its own route into the adapter.
     if let Ok(if_idx) = adapter.get_adapter_index() {
         let route_exe = env::var("SystemRoot")
             .map(|root| format!(r"{root}\System32\route.exe"))

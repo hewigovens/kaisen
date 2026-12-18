@@ -23,7 +23,6 @@ struct AutoH3State {
 }
 
 impl AutoH3State {
-    /// Whether H3 is cooling down; forgets a cooldown that has expired.
     fn in_cooldown(&mut self) -> bool {
         match self.cooldown_until {
             Some(until) if Instant::now() < until => true,
@@ -39,20 +38,14 @@ impl AutoH3State {
     }
 }
 
-/// Adaptive HTTP proxy outbound: prefers HTTP/3 (QUIC) and transparently falls back to HTTP/2
-/// if QUIC session establishment fails or is blocked on the current network. A target the
-/// proxy refuses or cannot reach over a working QUIC path fails without trying HTTP/2.
-///
-/// Cooldown is applied only on H3 session error/timeout. When H2 wins the head-start race,
-/// the dial uses H2 without entering cooldown while H3 finishes warming in the background.
-pub struct AutoProxyOutbound {
+pub struct AdaptiveHttpProxyOutbound {
     name: String,
     h3: Arc<H3ProxyOutbound>,
     h2: H2ProxyOutbound,
     state: Arc<Mutex<AutoH3State>>,
 }
 
-impl AutoProxyOutbound {
+impl AdaptiveHttpProxyOutbound {
     pub fn new(
         config: H2ProxyConfig,
         protector: Option<Arc<dyn SocketProtector>>,
@@ -77,7 +70,6 @@ impl AutoProxyOutbound {
         self.state.lock().in_cooldown()
     }
 
-    /// Returns `None` if H3 is cooling down, or a receiver for the in-flight background H3 warm task.
     fn start_or_join_h3_warm(&self) -> Option<watch::Receiver<Option<bool>>> {
         let mut guard = self.state.lock();
         if guard.in_cooldown() {
@@ -148,6 +140,7 @@ impl AutoProxyOutbound {
         tokio::select! {
             h3_ok = &mut wait_h3 => h3_ok,
             h2_res = h2_fut => match h2_res {
+                // H2 won the head-start race; let H3 finish warming without entering cooldown.
                 Ok(()) => false,
                 Err(_) => wait_h3.await,
             }
@@ -156,7 +149,7 @@ impl AutoProxyOutbound {
 }
 
 #[async_trait]
-impl Outbound for AutoProxyOutbound {
+impl Outbound for AdaptiveHttpProxyOutbound {
     fn name(&self) -> &str {
         &self.name
     }
@@ -212,6 +205,10 @@ impl Outbound for AutoProxyOutbound {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::h3::{
+        H3_FRAME_DATA, H3_FRAME_HEADERS, QPACK_INDEXED_STATIC, QPACK_STATIC_PREFIX,
+        QPACK_STATIC_STATUS_200,
+    };
     use crate::test_support::{
         local_proxy_config, quic_server_config, response, self_signed_tls, serve_h2,
     };
@@ -222,24 +219,29 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UdpSocket;
 
-    /// HEADERS (type 1, len 3) carrying `:status: 200`, then DATA (type 0, len 6) `via-h3`.
     const VIA_H3_REPLY: [u8; 13] = [
-        0x01, 0x03, 0x00, 0x00, 0xd9, 0x00, 0x06, b'v', b'i', b'a', b'-', b'h', b'3',
+        H3_FRAME_HEADERS as u8,
+        3,
+        QPACK_STATIC_PREFIX[0],
+        QPACK_STATIC_PREFIX[1],
+        QPACK_INDEXED_STATIC | QPACK_STATIC_STATUS_200 as u8,
+        H3_FRAME_DATA as u8,
+        6,
+        b'v',
+        b'i',
+        b'a',
+        b'-',
+        b'h',
+        b'3',
     ];
 
-    /// A proxy that answers `CONNECT` with a body naming the transport that carried it:
-    /// `via-h2` over TCP, `via-h3` over QUIC on the same port.
     struct TaggingProxy {
         addr: SocketAddr,
         roots: Arc<RootCertStore>,
-        /// While set, the QUIC side reads `CONNECT` requests but never answers them, like a
-        /// proxy whose target is unreachable.
         stall_h3: Arc<AtomicBool>,
-        /// While set, UDP is dropped in both directions, like a network that blocks QUIC.
         drop_udp: Arc<AtomicBool>,
     }
 
-    /// The QUIC side delays its handshake by `h3_handshake_delay`.
     async fn spawn_tagging_proxy(h3_handshake_delay: Duration) -> TaggingProxy {
         let (tls, roots) = self_signed_tls();
         let h2 = serve_h2(tls.clone(), |request, mut respond| async move {
@@ -296,7 +298,6 @@ mod tests {
         }
     }
 
-    /// Carries datagrams between the one client of `front` and `upstream`, unless `drop` is set.
     async fn relay_udp(front: UdpSocket, upstream: SocketAddr, drop: Arc<AtomicBool>) {
         let back = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         back.connect(upstream).await.unwrap();
@@ -320,10 +321,9 @@ mod tests {
         }
     }
 
-    /// An Auto outbound for `proxy` whose H3 `CONNECT` gives up after 200 ms.
-    fn auto_with_short_h3_timeout(name: &str, proxy: &TaggingProxy) -> AutoProxyOutbound {
+    fn auto_with_short_h3_timeout(name: &str, proxy: &TaggingProxy) -> AdaptiveHttpProxyOutbound {
         let config = local_proxy_config(name, proxy.addr, Arc::clone(&proxy.roots));
-        let mut outbound = AutoProxyOutbound::new(config, None).unwrap();
+        let mut outbound = AdaptiveHttpProxyOutbound::new(config, None).unwrap();
         let h3 = Arc::into_inner(outbound.h3)
             .unwrap()
             .with_connect_timeout(Duration::from_millis(200));
@@ -335,8 +335,7 @@ mod tests {
         TargetAddr::Domain("example.com".to_string(), 443)
     }
 
-    /// Dials through `outbound` and returns the transport tag the proxy answered with.
-    async fn dial_tag(outbound: &AutoProxyOutbound) -> [u8; 6] {
+    async fn dial_tag(outbound: &AdaptiveHttpProxyOutbound) -> [u8; 6] {
         let mut stream = outbound.dial_tcp(example_com()).await.unwrap();
         let mut tag = [0u8; 6];
         stream.read_exact(&mut tag).await.unwrap();
@@ -345,7 +344,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_auto_proxy_falls_back_to_h2_and_resets_cooldown_on_network_change() {
-        // Nothing listens on the UDP port, so H3 fails and Auto has to fall back to H2.
         let (tls, roots) = self_signed_tls();
         let server = serve_h2(tls, |request, mut respond| async move {
             let Ok(mut send) = respond.send_response(response(StatusCode::OK), false) else {
@@ -363,13 +361,13 @@ mod tests {
         .await;
 
         let config = local_proxy_config("auto-test", server.addr, roots);
-        let outbound = AutoProxyOutbound::new(config, None).unwrap();
+        let outbound = AdaptiveHttpProxyOutbound::new(config, None).unwrap();
         assert!(!outbound.is_h3_in_cooldown());
 
         let mut stream = outbound
             .dial_tcp(example_com())
             .await
-            .expect("AutoProxyOutbound should fall back to H2 when UDP/QUIC is closed");
+            .expect("AdaptiveHttpProxyOutbound should fall back to H2 when UDP/QUIC is closed");
         stream.write_all(b"auto-h2-ok").await.unwrap();
         let mut buf = [0u8; 10];
         stream.read_exact(&mut buf).await.unwrap();
@@ -389,10 +387,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_auto_h2_pooled_race_does_not_cooldown_slow_h3() {
-        // A QUIC handshake slower than the 150 ms head start, as with a distant proxy.
         let proxy = spawn_tagging_proxy(Duration::from_millis(300)).await;
         let config = local_proxy_config("auto-slow-h3", proxy.addr, proxy.roots);
-        let outbound = AutoProxyOutbound::new(config, None).unwrap();
+        let outbound = AdaptiveHttpProxyOutbound::new(config, None).unwrap();
         outbound.h2.ensure_session().await.unwrap();
 
         assert_eq!(&dial_tag(&outbound).await, b"via-h2");

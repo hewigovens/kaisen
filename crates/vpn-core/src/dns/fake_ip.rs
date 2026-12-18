@@ -3,11 +3,9 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Start of the Fake-IP allocation range (`198.18.0.10` .. `198.19.255.254`).
 const FAKE_IP_START: u32 = u32::from_be_bytes([198, 18, 0, 10]);
 const FAKE_IP_END: u32 = u32::from_be_bytes([198, 19, 255, 254]);
 
-/// Returns true if `ip` belongs to the RFC 2544 benchmark range `198.18.0.0/15` used for Fake-IP.
 pub fn is_fake_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -26,7 +24,6 @@ struct FakeIpState {
     order: VecDeque<(Ipv4Addr, String)>,
 }
 
-/// Thread-safe, bounded Fake-IP pool (`198.18.0.0/15`).
 pub struct FakeIpPool {
     state: Mutex<FakeIpState>,
 }
@@ -64,7 +61,6 @@ impl FakeIpPool {
         }
     }
 
-    /// Allocate (or return existing) Fake-IP for `domain`, refreshing LRU recency on hit.
     pub fn allocate(&self, domain: &str) -> Ipv4Addr {
         let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
         let mut guard = self.state.lock();
@@ -87,7 +83,6 @@ impl FakeIpPool {
             guard.next_ip + 1
         };
 
-        // If the wrapped IP was still occupied, remove its stale reverse mapping.
         if let Some(prev_domain) = guard.ip_to_domain.remove(&ip) {
             guard.domain_to_ip.remove(&prev_domain);
             guard.order.retain(|(i, _)| *i != ip);
@@ -106,9 +101,6 @@ impl FakeIpPool {
         Some(domain)
     }
 
-    /// Resolve a destination IP if it is in the Fake-IP range.
-    /// Returns `Ok(Some(domain))` for mapped Fake-IPs, `Ok(None)` for real IPs,
-    /// and `Err(())` for unmapped Fake-IPs (which callers must drop).
     pub(crate) fn resolve_dst_ip(&self, ip: IpAddr) -> Result<Option<String>, ()> {
         match ip {
             IpAddr::V4(v4) if is_fake_ip(ip) => self.lookup_domain(v4).map(Some).ok_or(()),

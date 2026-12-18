@@ -19,8 +19,6 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tracing::{debug, info, warn};
 
-/// Multiplexed HTTP/2 `CONNECT` proxy outbound (RFC 9110 §9.3.6).
-/// Supports optional upstream `dialer` for N-hop proxy-to-proxy chaining.
 pub struct H2ProxyOutbound {
     config: H2ProxyConfig,
     tls_connector: TlsConnector,
@@ -133,7 +131,6 @@ impl H2ProxyOutbound {
         Ok(send_request)
     }
 
-    /// Opens the byte stream to the proxy: through the upstream proxy when chained, else direct TCP.
     async fn connect_transport(&self) -> io::Result<Box<dyn AsyncReadWrite>> {
         let Some(upstream) = &self.dialer else {
             return Ok(Box::new(self.connect_tcp().await?));
@@ -182,7 +179,6 @@ impl H2ProxyOutbound {
         Ok(addrs)
     }
 
-    /// Tries each resolved address in turn and returns the first TCP connection.
     async fn connect_tcp(&self) -> io::Result<TcpStream> {
         let mut last_err = None;
         for addr in self.resolve_proxy_addrs().await? {

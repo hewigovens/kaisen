@@ -184,8 +184,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         engineMonitorTimer = timer
     }
 
-    /// NetworkExtension has no public accessor for the utun fd the engine drives: try the private
-    /// `socket.fileDescriptor` KVC path, then probe open descriptors for a utun control socket.
+    // NetworkExtension has no public accessor for the utun fd.
     private func resolveTunnelFileDescriptor() -> Int32? {
         if let fd = packetFlow.value(forKeyPath: "socket.fileDescriptor") as? Int32, fd >= 0 {
             return fd

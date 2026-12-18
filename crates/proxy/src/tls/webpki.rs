@@ -2,13 +2,11 @@ use rustls::{ClientConfig, RootCertStore};
 use std::io;
 use std::sync::Arc;
 
-/// Install `ring` as the process-level `rustls` `CryptoProvider` (idempotent).
-/// Required when both `ring` and `aws-lc-rs` features are enabled in the workspace.
+// Required when both `ring` and `aws-lc-rs` features are enabled in the workspace.
 pub fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-/// Client TLS config offering only `alpn`, trusting `custom_roots` or else the bundled WebPKI roots.
 pub(crate) fn client_config(
     custom_roots: Option<&Arc<RootCertStore>>,
     alpn: &[u8],

@@ -1,4 +1,4 @@
-use kaisen_proxy::{AutoProxyOutbound, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound};
+use kaisen_proxy::{AdaptiveHttpProxyOutbound, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound};
 use kaisen_vpn_core::outbound::Outbound;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -6,7 +6,6 @@ use std::time::Duration;
 
 pub(crate) const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Shell environment first, then the repository `.env`, without mutating the process environment.
 pub(crate) fn setting(key: &str) -> Option<String> {
     static DOTENV: OnceLock<HashMap<String, String>> = OnceLock::new();
     if let Ok(value) = std::env::var(key) {
@@ -58,5 +57,5 @@ pub(crate) fn h3() -> Arc<dyn Outbound> {
 }
 
 pub(crate) fn auto() -> Arc<dyn Outbound> {
-    Arc::new(AutoProxyOutbound::new(proxy_config("live-auto"), None).unwrap())
+    Arc::new(AdaptiveHttpProxyOutbound::new(proxy_config("live-auto"), None).unwrap())
 }

@@ -1,11 +1,9 @@
 import Foundation
 
-/// Timestamped wrapper stored in `NSUbiquitousKeyValueStore` for last-write-wins sync.
-/// Secrets are stripped before encoding and mirrored separately via iCloud Keychain.
 private struct SyncedSettingsEnvelope: Codable {
     let updatedAt: TimeInterval
     let settings: KaisenProfileSettings
-    /// Keychain accounts of secrets emptied on purpose. Missing in envelopes from older builds.
+    // Optional because envelopes from older builds omit it.
     var clearedSecrets: [String]?
 }
 
@@ -62,11 +60,10 @@ final class CloudSyncManager {
         set { localDefaults.set(newValue, forKey: KaisenConstants.settingsUpdatedAtKey) }
     }
 
-    /// Pushes settings to iCloud KVS and their secrets to iCloud Keychain. The local edit time is
-    /// stamped even while sync is off, so last-write-wins still holds once it is turned on.
     @discardableResult
     func push(_ settings: KaisenProfileSettings) -> Date? {
         let now = Date()
+        // Stamp even while sync is off so last-write-wins holds once it is turned on.
         localUpdatedAt = now.timeIntervalSince1970
         guard isEnabled else { return nil }
 
@@ -85,8 +82,6 @@ final class CloudSyncManager {
         return nil
     }
 
-    /// Returns the remote settings when they are newer than the local copy, after re-attaching
-    /// their secrets and saving them locally.
     func pullIfNewer() -> (KaisenProfileSettings, Date)? {
         guard isEnabled,
               let data = kvs.data(forKey: KaisenConstants.iCloudSettingsKey),
@@ -108,7 +103,6 @@ final class CloudSyncManager {
         settings.deleteCloudSecrets()
     }
 
-    /// Manual sync: pulls if remote is newer, otherwise pushes local config.
     func syncNow(currentSettings: KaisenProfileSettings) -> (KaisenProfileSettings?, Date?) {
         guard isEnabled else { return (nil, nil) }
         kvs.synchronize()

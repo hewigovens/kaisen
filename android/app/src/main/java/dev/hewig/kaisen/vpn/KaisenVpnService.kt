@@ -116,11 +116,6 @@ class KaisenVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    /**
-     * Starts a tunnel from the saved settings and returns whether one is running afterwards:
-     * a reload that fails to start keeps [replacing] alive, a failed first start shuts the
-     * service down.
-     */
     private fun startTunnel(alwaysOn: Boolean, replacing: KaisenEngine?): Boolean {
         val settings: Settings
         val tunnel: KaisenEngine
@@ -151,7 +146,6 @@ class KaisenVpnService : VpnService() {
         return true
     }
 
-    /** Builds an engine and starts it on a new TUN interface, disposing it if that fails. */
     private fun launchEngine(settings: Settings): KaisenEngine {
         val tunnel = KaisenEngine(settings.config(this), object : SocketProtector {
             override fun protectFd(fd: Int) = this@KaisenVpnService.protect(fd)

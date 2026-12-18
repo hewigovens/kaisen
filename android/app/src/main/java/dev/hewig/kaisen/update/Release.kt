@@ -30,10 +30,8 @@ private data class GitHubRelease(
 
 private val json = Json { ignoreUnknownKeys = true }
 
-/** Name that agents/release.md prescribes; the build number in it is the APK's `versionCode`. */
 private val apkName = Regex("""kaisen-(.+)-b(\d+)-arm64\.apk""")
 
-/** Newest stable APK in a GitHub release list, or null when none is newer than [installedBuild]. */
 internal fun newestUpdate(releasesJson: String, installedBuild: Int): Release? =
     json.decodeFromString<List<GitHubRelease>>(releasesJson)
         .filterNot { it.prerelease }

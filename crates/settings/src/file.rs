@@ -1,7 +1,3 @@
-//! Three text lines: the version, the base64 JSON header holding the unlock slots, and the base64
-//! payload. A random file key encrypts the payload, and each slot holds that key encrypted under
-//! one unlock method, so methods can be added without changing the format.
-
 use crate::crypto::{self, Key, KEY_LEN, SALT_LEN};
 use crate::error::SettingsFileError;
 use crate::model::SyncedSettings;
@@ -10,16 +6,13 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
-/// Check a file's size against this before reading it into memory: the storage is not trusted.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
 
 pub const MAX_PASSKEYS: usize = 16;
 
-/// The file can sit in shared cloud storage, where guessing it offline costs an attacker only time.
+// The file can sit in shared cloud storage, where guessing it offline costs an attacker only time.
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
 
-/// Input for the passkey PRF extension. Every device must pass the same bytes to get the same
-/// secret back.
 pub const PASSKEY_PRF_INPUT: &[u8; 32] = b"kaisen settings file passkey v1\0";
 
 const MAGIC: &str = "kaisen-settings/";
@@ -27,7 +20,7 @@ const VERSION_LINE: &str = "kaisen-settings/1";
 const PASSKEY_PURPOSE: &[u8] = b"kaisen-settings/1 passkey slot";
 const PAYLOAD_PURPOSE: &[u8] = b"kaisen-settings/1 payload";
 const KEY_PROOF_PURPOSE: &[u8] = b"kaisen-settings/1 key proof";
-/// WebAuthn's limit.
+// WebAuthn's limit.
 const MAX_CREDENTIAL_ID_BYTES: usize = 1023;
 const WRAPPED_KEY_LEN: usize = KEY_LEN + 16;
 
@@ -39,7 +32,6 @@ pub enum Credential {
         credential_id: Vec<u8>,
         prf_output: Vec<u8>,
     },
-    /// The key a sync returned, kept in the device's secure storage.
     FileKey(Vec<u8>),
 }
 
@@ -80,19 +72,12 @@ struct PasskeySlot {
     wrapped_key: [u8; WRAPPED_KEY_LEN],
 }
 
-/// The encrypted payload.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Document {
     pub(crate) file_id: String,
-    /// Goes up with every write, so an older copy can be refused.
     pub(crate) revision: u64,
-    /// A random ID for each time the settings changed or the file got a new key, oldest first
-    /// and never empty; the last one names the settings in this file. A file that lists the
-    /// change a device last saw continues from it rather than from some older copy.
     pub(crate) changes: Vec<String>,
-    /// A proof for each key the file had before, oldest first. Each is derived from its key, so
-    /// only someone who held that key, or a later one, can name it.
     pub(crate) previous_keys: Vec<String>,
     pub(crate) settings: SyncedSettings,
 }
@@ -132,7 +117,7 @@ pub(crate) fn key_proof(key: &Key) -> String {
     hex(crypto::derive_key(key, &[0; SALT_LEN], KEY_PROOF_PURPOSE).as_ref())
 }
 
-/// What a device remembers of a key: enough to recognize its proof, not to make one.
+// Hashing the proof lets a device recognize a key without being able to forge its proof.
 pub(crate) fn key_id(key_proof: &str) -> String {
     hex(&crypto::digest(key_proof.as_bytes()))
 }
@@ -159,7 +144,6 @@ pub(crate) fn seal(key: &Key, header: &Header, document: &Document) -> Result<Ve
     Ok(data)
 }
 
-/// Credential IDs of the passkeys that can unlock the file, readable while it is locked.
 pub fn passkey_ids(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     let header = RawFile::parse(data)?.header()?;
     Ok(header
@@ -186,7 +170,6 @@ impl Header {
         })
     }
 
-    /// Lets a passkey unlock the file, replacing that passkey's earlier slot.
     pub(crate) fn add_passkey(
         &mut self,
         key: &Key,
@@ -241,7 +224,7 @@ impl Header {
         }
     }
 
-    /// The header is read before anything proves who wrote it.
+    // The header is read before anything proves who wrote it.
     fn is_valid(&self) -> bool {
         let ids = || self.passkeys.iter().map(|slot| &slot.credential_id);
         self.passkeys.len() <= MAX_PASSKEYS
@@ -284,7 +267,6 @@ impl<'a> RawFile<'a> {
             .ok_or(SettingsFileError::Damaged)
     }
 
-    /// `None` when `key` does not match or the contents were altered.
     fn open_payload(&self, key: &Key) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let payload = decode_base64(self.payload)?;
         let (salt, sealed) = payload
@@ -299,7 +281,7 @@ impl<'a> RawFile<'a> {
     }
 }
 
-/// Ties the slots to the payload, so neither can be swapped out on its own.
+// Ties the slots to the payload, so neither can be swapped out on its own.
 fn payload_aad(header: &str) -> Vec<u8> {
     format!("{VERSION_LINE}\n{header}").into_bytes()
 }
@@ -317,8 +299,8 @@ fn unwrap_key(slot_key: &Key, wrapped_key: &[u8]) -> Result<Key> {
         .ok_or(SettingsFileError::WrongCredential)
 }
 
-/// A slot wrapped under a guessable value would hand the file key to anyone holding the file, so
-/// the stand-ins a caller is likeliest to pass by mistake are refused.
+// A slot wrapped under a guessable value would hand the file key to anyone holding the file, so
+// the stand-ins a caller is likeliest to pass by mistake are refused.
 fn passkey_secret(prf_output: &[u8]) -> Result<Key> {
     prf_output
         .try_into()

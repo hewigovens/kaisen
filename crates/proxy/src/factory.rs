@@ -1,4 +1,4 @@
-use crate::auto::AutoProxyOutbound;
+use crate::auto::AdaptiveHttpProxyOutbound;
 use crate::config::H2ProxyConfig;
 use crate::h2::H2ProxyOutbound;
 use crate::h3::H3ProxyOutbound;
@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 pub struct Http2Factory;
 pub struct Http3Factory;
-/// HTTP/3, falling back to HTTP/2.
 pub struct AutoFactory;
 
 impl ProxyFactory for Http2Factory {
@@ -57,7 +56,7 @@ impl ProxyFactory for AutoFactory {
             )));
         }
         built("Auto", server, |config| {
-            AutoProxyOutbound::new(config, protector)
+            AdaptiveHttpProxyOutbound::new(config, protector)
         })
     }
 }

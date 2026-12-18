@@ -7,8 +7,6 @@ const MAX_QUEUED_PACKETS: usize = 256;
 const MAX_PRIORITY_TX_PACKETS: usize = 512;
 const MAX_RECYCLED_BUFS: usize = 64;
 
-/// In-memory `smoltcp::phy::Device` bridging raw IP packets between a TUN / L3 tunnel
-/// (OS `AsyncTun`, Wintun, or a future WireGuard L3 peer) and `smoltcp`.
 pub struct VirtualTunDevice {
     mtu: usize,
     rx_queue: VecDeque<Vec<u8>>,
@@ -44,8 +42,7 @@ impl VirtualTunDevice {
         }
     }
 
-    /// Queue a non-TCP reply (DNS, UDP relay, Localhost reflection) on its own queue
-    /// so TCP TX backpressure never drops DNS/UDP replies.
+    // Separate queue so TCP TX backpressure never drops DNS/UDP/Localhost replies.
     pub fn push_tx(&mut self, pkt: Vec<u8>) {
         if self.priority_tx_queue.len() < MAX_PRIORITY_TX_PACKETS {
             self.priority_tx_queue.push_back(pkt);

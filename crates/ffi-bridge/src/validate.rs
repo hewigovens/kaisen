@@ -19,7 +19,6 @@ struct ProbeOutcome {
     doh_ok: bool,
 }
 
-/// A failed probe: the time spent and the message to show.
 type ProbeFailure = (u32, String);
 
 fn prefers_h3(protocol: ProxyProtocol) -> bool {
@@ -56,8 +55,6 @@ async fn probe_doh(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Probes `primary`, then `fallback_h2` if that fails. Returns the protocol that answered, its
-/// latency, and whether the fallback was needed.
 async fn probe_transport(
     requested_protocol: ProxyProtocol,
     primary: &dyn Outbound,
@@ -135,10 +132,6 @@ fn format_validation_message(outcome: &ProbeOutcome) -> String {
     }
 }
 
-/// Validate an HTTP/2 or HTTP/3 proxy profile (including any `dialer_proxy` chain in `all_profiles`)
-/// by performing a live TLS/QUIC + `CONNECT` probe. When validating an `Http3` profile against a
-/// server that does not support QUIC, automatically falls back to probing `Http2` and reports
-/// `resolved_protocol = ProxyProtocol::Http2`.
 #[uniffi::export]
 pub fn validate_proxy(
     mut profile: ProxyProfile,

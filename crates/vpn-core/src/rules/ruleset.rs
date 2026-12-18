@@ -42,7 +42,6 @@ struct V6CidrEntry {
     action: RuleAction,
 }
 
-/// Immutable, pre-compiled routing rule index for sub-microsecond matching.
 #[derive(Debug, Default)]
 pub struct CompiledRuleSet {
     domain_exact: HashMap<String, (u32, RuleAction)>,
@@ -129,7 +128,6 @@ impl CompiledRuleSet {
         }
     }
 
-    /// Collect all ISO-3166 country codes referenced by `GeoIp` rules.
     pub fn referenced_countries(rules: &[RoutingRule]) -> HashSet<CountryCode> {
         rules
             .iter()
@@ -140,18 +138,14 @@ impl CompiledRuleSet {
             .collect()
     }
 
-    /// True if any IP-based rule (`IpCidr` or active `GeoIp`) is compiled.
     pub fn has_ip_rules(&self) -> bool {
         self.min_ip_priority.is_some()
     }
 
-    /// Lowest priority index among all active IP-based rules (`IpCidr` or `GeoIp`).
     pub fn min_ip_rule_priority(&self) -> Option<u32> {
         self.min_ip_priority
     }
 
-    /// Fast synchronous evaluation of domain, IP CIDR, and non-Fake-IP GeoIP rules.
-    /// Returns `(priority_index, &RuleAction)` for the highest-priority (lowest index) match.
     pub fn match_fast(&self, dst_ip: IpAddr, domain: Option<&str>) -> Option<(u32, &RuleAction)> {
         let mut best: Option<(u32, &RuleAction)> = None;
 
@@ -186,7 +180,6 @@ impl CompiledRuleSet {
         best
     }
 
-    /// Evaluate IP CIDR + GeoIP rules against a real IP (e.g., resolved lazily from a Fake-IP domain).
     pub fn match_resolved_ip(&self, ip: IpAddr) -> Option<(u32, &RuleAction)> {
         let mut best = self.match_ip_cidr(ip);
         if let Some((prio, act)) = self.match_geoip(ip) {

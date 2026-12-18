@@ -23,9 +23,7 @@ impl UdpSocketLike for UdpSocket {
     }
 }
 
-/// UDP socket pre-resolved and bound to a single peer address so domain-routed or
-/// port-forwarded flows resolve once (matching the socket's IPv4/IPv6 family) and
-/// use connected `send`/`recv` instead of `send_to`.
+// Connected UDP socket so domain-routed and port-forwarded flows resolve once and avoid EISCONN.
 pub struct ResolvedUdpSocket {
     inner: UdpSocket,
     peer: SocketAddr,
@@ -49,7 +47,6 @@ impl UdpSocketLike for ResolvedUdpSocket {
     }
 }
 
-/// Direct outbound that connects straight to the resolved target address.
 pub struct DirectOutbound {
     name: String,
     protector: Option<Arc<dyn SocketProtector>>,

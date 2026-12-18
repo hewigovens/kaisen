@@ -20,7 +20,6 @@ pub(crate) struct Routing {
     pub(crate) tailscale: Option<Arc<TailscaleOutbound>>,
 }
 
-/// Turns a `KaisenConfig` into the router and every outbound it dispatches to.
 pub(crate) fn build_routing(
     config: &KaisenConfig,
     protector: Option<Arc<dyn CoreSocketProtector>>,
@@ -97,7 +96,6 @@ fn localhost(
     Ok((parsed, Arc::new(outbound)))
 }
 
-/// `proxy_profiles` plus the default and tailnet profiles when they are not already listed by name.
 fn all_profiles(config: &KaisenConfig) -> Vec<ProxyProfile> {
     let mut profiles = config.proxy_profiles.clone();
     for extra in [&config.default_proxy, &config.tailnet_proxy]
@@ -111,8 +109,6 @@ fn all_profiles(config: &KaisenConfig) -> Vec<ProxyProfile> {
     profiles
 }
 
-/// The outbound for general internet traffic: `default_proxy_name` wins over `default_proxy`,
-/// and with neither set traffic goes direct.
 fn default_proxy(
     config: &KaisenConfig,
     named_proxies: &NamedProxies,
@@ -131,7 +127,6 @@ fn default_proxy(
     }
 }
 
-/// Tailnet traffic without native Tailscale: the dedicated tailnet proxy, else the default proxy.
 fn tailnet_proxy(
     config: &KaisenConfig,
     named_proxies: &NamedProxies,
@@ -165,8 +160,8 @@ fn native_tailscale(
     if let Some(hostname) = non_blank(config.tailscale_hostname.as_deref()) {
         tailscale_config.hostname = Some(hostname.to_string());
     }
-    // Control-plane and DERP connections go through the tailnet proxy when there is one, else
-    // through the protected direct outbound so they stay outside the tunnel.
+    // Without a tailnet proxy, route control-plane and DERP sockets through the protected
+    // direct outbound so they stay outside the tunnel.
     let transport_dialer = config
         .tailnet_proxy
         .as_ref()
@@ -177,7 +172,6 @@ fn native_tailscale(
     ))
 }
 
-/// DoH endpoint of the profile acting as the default proxy, if it has one.
 fn active_doh_url<'a>(config: &'a KaisenConfig, profiles: &'a [ProxyProfile]) -> Option<&'a str> {
     let default_profile = non_blank(config.default_proxy_name.as_deref())
         .and_then(|name| profiles.iter().find(|p| p.name.trim() == name))
@@ -185,8 +179,6 @@ fn active_doh_url<'a>(config: &'a KaisenConfig, profiles: &'a [ProxyProfile]) ->
     non_blank(default_profile.doh_url.as_deref())
 }
 
-/// Resolver for IP-based rules on domain targets: over DoH when the default proxy offers it,
-/// else plain DNS on a protected socket.
 fn lazy_dns_resolver(
     doh_url: Option<&str>,
     protector: Option<Arc<dyn CoreSocketProtector>>,

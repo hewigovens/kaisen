@@ -31,7 +31,7 @@ cargo run -p kaisen-ffi --features bindgen-cli --bin uniffi-bindgen -- \
   --language swift \
   --out-dir "$GENERATED_DIR"
 
-# Move C header and modulemap into a dedicated headers directory for xcodebuild -create-xcframework.
+# xcodebuild -create-xcframework expects a dedicated headers directory with module.modulemap.
 cp "$GENERATED_DIR/kaisen_ffiFFI.h" "$HEADERS_DIR/kaisen_ffiFFI.h"
 cp "$GENERATED_DIR/kaisen_ffiFFI.modulemap" "$HEADERS_DIR/module.modulemap"
 

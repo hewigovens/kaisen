@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build, archive, export, and upload Kaisen iOS and/or macOS builds to TestFlight via `asc`.
-# Usage:
-#   ./scripts/testflight.sh [ios|macos|all] [--skip-upload]
+# Usage: ./scripts/testflight.sh [ios|macos|all] [--skip-upload]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_PATH="$ROOT_DIR/ios/Kaisen.xcodeproj"
@@ -77,7 +75,7 @@ print(items[0]["id"] if items else "")
 }
 
 archive_and_export() {
-  local platform="$1" # ios | macos
+  local platform="$1"
   local destination archive_path export_path asc_platform artifact_flag artifact_path
   local -a extra_build_args=()
 

@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a compact KGEO v1 binary GeoIP database (`geoip.bin`) for Kaisen.
-#
-# Binary layout (big-endian):
-#   Header (16 bytes):
-#     [0..4]   "KGEO"
-#     [4]      version = 1
-#     [5..8]   reserved (0)
-#     [8..12]  v4_count (u32)
-#     [12..16] v6_count (u32)
-#   IPv4 records (10 bytes each): start(u32), end(u32), cc([u8; 2])
-#   IPv6 records (34 bytes each): start(u128), end(u128), cc([u8; 2])
-#
 # Usage:
-#   # 1. Build from a directory of <CC>.txt CIDR files (e.g. CN.txt, JP.txt):
 #   ./scripts/build-geoip.sh --from-dir ./cidrs --output geoip.bin
-#
-#   # 2. Fetch official APNIC delegated allocation list (covers CN, JP, HK, TW, SG, KR, AU, ...):
 #   ./scripts/build-geoip.sh --fetch-apnic --countries CN,JP --output geoip.bin
 
 python3 - "$@" <<'PY'

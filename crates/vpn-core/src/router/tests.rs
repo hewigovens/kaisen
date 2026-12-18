@@ -1,4 +1,8 @@
 use super::{RouteKind, Router, RouterConfig};
+use crate::dns::{
+    DNS_CLASS_IN, DNS_FLAG_QR, DNS_FLAG_RA, DNS_FLAG_RD, DNS_QNAME_POINTER, DNS_RCODE_NOERROR,
+    DNS_TYPE_A, IPV4_RDATA_LEN,
+};
 use crate::outbound::{DirectOutbound, Outbound, TargetAddr};
 use crate::rules::{
     CompiledRuleSet, DnsTransport, LazyDnsResolver, RoutingRule, RuleAction, RuleMatcher,
@@ -24,19 +28,16 @@ fn make_test_router() -> Router {
 fn test_routing_priority_rules() {
     let router = make_test_router();
 
-    // 10.7.0.1 must match Localhost, NOT 10.0.0.0/8 Direct!
     assert_eq!(
         router.decide("10.7.0.1".parse().unwrap(), None, 49152),
         RouteKind::Localhost
     );
 
-    // Other 10.x LAN addresses match Direct.
     assert_eq!(
         router.decide("10.0.0.5".parse().unwrap(), None, 80),
         RouteKind::Direct
     );
 
-    // Tailnet IPv4 CGNAT + IPv6 ULA + *.ts.net Fake-IP
     assert_eq!(
         router.decide("100.64.1.2".parse().unwrap(), None, 22),
         RouteKind::Tailnet
@@ -54,7 +55,6 @@ fn test_routing_priority_rules() {
         RouteKind::Tailnet
     );
 
-    // LAN direct + bypass domain
     assert_eq!(
         router.decide("192.168.1.1".parse().unwrap(), None, 80),
         RouteKind::Direct
@@ -68,7 +68,6 @@ fn test_routing_priority_rules() {
         RouteKind::Direct
     );
 
-    // General internet / Fake-IP -> Proxy
     assert_eq!(
         router.decide("198.18.0.21".parse().unwrap(), Some("github.com"), 443),
         RouteKind::Proxy
@@ -85,14 +84,14 @@ struct FixedDnsTransport(Ipv4Addr);
 impl DnsTransport for FixedDnsTransport {
     async fn query(&self, wire_query: &[u8]) -> std::io::Result<Vec<u8>> {
         let mut resp = wire_query.to_vec();
-        resp[2] = 0x81;
-        resp[3] = 0x80;
+        resp[2] = DNS_FLAG_QR | DNS_FLAG_RD;
+        resp[3] = DNS_FLAG_RA | DNS_RCODE_NOERROR;
         resp[6..8].copy_from_slice(&1u16.to_be_bytes());
-        resp.extend_from_slice(&[0xC0, 0x0C]);
-        resp.extend_from_slice(&1u16.to_be_bytes());
-        resp.extend_from_slice(&1u16.to_be_bytes());
+        resp.extend_from_slice(&DNS_QNAME_POINTER);
+        resp.extend_from_slice(&DNS_TYPE_A.to_be_bytes());
+        resp.extend_from_slice(&DNS_CLASS_IN.to_be_bytes());
         resp.extend_from_slice(&60u32.to_be_bytes());
-        resp.extend_from_slice(&4u16.to_be_bytes());
+        resp.extend_from_slice(&IPV4_RDATA_LEN.to_be_bytes());
         resp.extend_from_slice(&self.0.octets());
         Ok(resp)
     }
@@ -100,8 +99,6 @@ impl DnsTransport for FixedDnsTransport {
 
 #[tokio::test]
 async fn test_route_async_ip_cidr_rule_without_geoip_and_priority_order() {
-    // Rule 0: IpCidr 203.0.113.0/24 -> Direct (no GeoIP rule present)
-    // Rule 1: DomainSuffix example.com -> Proxy
     let rules = CompiledRuleSet::compile(
         vec![
             RoutingRule {
@@ -140,7 +137,6 @@ fn test_localhost_off_without_outbound() {
     let router = Router::new(cfg, None, Arc::clone(&dummy), Arc::clone(&dummy), dummy);
 
     assert!(!router.localhost_enabled());
-    // The Localhost subnet is plain 10.0.0.0/8 LAN again, and its ports route like any other.
     assert_eq!(
         router.decide("10.7.0.1".parse().unwrap(), None, 49152),
         RouteKind::Direct

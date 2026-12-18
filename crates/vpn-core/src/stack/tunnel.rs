@@ -19,16 +19,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{debug, warn};
 
-/// How long the loop sleeps when smoltcp has no timer pending.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Packets taken from the TUN per wake-up before smoltcp gets to run, so a busy TUN cannot
-/// starve the stack.
+// Cap per-wake draining so a busy TUN or relay cannot starve smoltcp.
 const RX_BATCH: usize = 64;
-/// Relay messages and UDP replies drained per wake-up, for the same reason.
 const BRIDGE_BATCH: usize = 256;
 const UDP_REPLY_BATCH: usize = 64;
 
-/// Run the userspace TUN + `smoltcp` TCP/DNS/UDP tunnel loop until `shutdown_rx` signals `true`.
 pub async fn run_tunnel_loop<T: PacketDevice>(
     tun: T,
     router: Arc<Router>,
@@ -167,13 +163,12 @@ pub async fn run_tunnel_loop<T: PacketDevice>(
     Ok(())
 }
 
-/// The stack's own interface: it answers for every destination (`any_ip`) so smoltcp terminates
-/// each TCP flow locally and the relay can re-dial it through an outbound.
 fn new_interface(device: &mut VirtualTunDevice, now: SmolInstant) -> Interface {
     let mut config = IfaceConfig::new(HardwareAddress::Ip);
     config.random_seed = 0x4b61_6973_656e_3031;
 
     let mut iface = Interface::new(config, device, now);
+    // Answer for every destination so smoltcp terminates each TCP flow locally.
     iface.set_any_ip(true);
     iface.update_ip_addrs(|addrs| {
         let _ = addrs.push(IpCidr::new(IpAddress::v4(198, 18, 0, 1), 15));
@@ -193,8 +188,6 @@ fn tun_read_failed(err: io::Error) -> io::Error {
     err
 }
 
-/// Handles one packet read from the TUN. Returns whether it was handed to smoltcp, which then
-/// needs a poll; DNS, Localhost reflection and UDP are answered or relayed without it.
 fn dispatch_inbound(
     pkt: Vec<u8>,
     device: &mut VirtualTunDevice,

@@ -7,11 +7,6 @@ use std::os::fd::AsRawFd;
 use std::os::windows::io::AsRawSocket;
 use tokio::net::TcpStream;
 
-/// Platform hook to protect outbound sockets from being routed back into the VPN TUN.
-/// - Android: calls `VpnService.protect(fd)` via `protect_fd`.
-/// - Windows / macOS CLI: optionally binds outbound sockets to a physical interface index
-///   via `IP_UNICAST_IF` / `IP_BOUND_IF`.
-/// - iOS: no-op (`NEPacketTunnelProvider` uses scoped interfaces).
 pub trait SocketProtector: Send + Sync {
     fn protect_fd(&self, _fd: i32) -> bool {
         true
@@ -22,8 +17,6 @@ pub trait SocketProtector: Send + Sync {
     }
 }
 
-/// Apply platform socket protection (Android `protect_fd` and/or OS interface binding)
-/// before `connect()` or `bind()`.
 fn protect_socket(
     socket: &Socket,
     is_v6: bool,
@@ -96,7 +89,6 @@ impl SocketProtector for NoopSocketProtector {
     }
 }
 
-/// Create a non-blocking TCP connection using `socket2`, invoking `protector` before `connect()`.
 pub async fn connect_tcp_protected(
     addr: SocketAddr,
     protector: Option<&dyn SocketProtector>,
@@ -127,9 +119,6 @@ pub async fn connect_tcp_protected(
     Ok(stream)
 }
 
-/// Bind a non-blocking UDP socket and protect it against VPN routing loops
-/// before binding/sending. Shared by `DirectOutbound`, QUIC (`H3ProxyOutbound`),
-/// and future UDP transports (e.g. WireGuard).
 pub fn bind_udp_protected(
     is_ipv6: bool,
     protector: Option<&dyn SocketProtector>,

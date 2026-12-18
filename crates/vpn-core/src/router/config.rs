@@ -10,7 +10,6 @@ pub enum RouteKind {
 }
 
 impl RouteKind {
-    /// Display name used in traffic stats.
     pub fn label(self) -> &'static str {
         match self {
             RouteKind::Localhost => "Localhost",

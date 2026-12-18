@@ -52,7 +52,6 @@ impl PacketDevice for ChannelTun {
     }
 }
 
-/// Outbound that redirects any target IP to `127.0.0.1:<target.port>`.
 struct LoopbackRedirectOutbound;
 
 #[async_trait]
@@ -193,7 +192,6 @@ impl ClientStack {
         for &h in handles {
             self.sockets.remove(h);
         }
-        // Let server side clean up.
         tokio::time::sleep(Duration::from_millis(10)).await;
         while self.from_tun.try_recv().is_ok() {}
     }
@@ -333,7 +331,6 @@ async fn bench_upload(
         client.poll_and_flush().await;
     }
 
-    // Wait for server to receive EOF on all flows.
     while !server.is_finished() {
         client.step().await;
     }
@@ -362,7 +359,6 @@ async fn bench_small_rtt(client: &mut ClientStack, iters: usize) -> (f64, f64, f
     });
 
     let handle = client.connect(port);
-    // Wait for Established
     loop {
         if client.sockets.get::<tcp::Socket>(handle).state() == TcpState::Established {
             break;

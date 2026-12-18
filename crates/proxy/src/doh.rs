@@ -24,7 +24,6 @@ pub struct DohEndpoint {
 }
 
 impl DohEndpoint {
-    /// Parse an `https://host[:port][/path]` DoH URL.
     pub fn parse(url: &str) -> io::Result<Self> {
         let trimmed = url.trim();
         let rest = trimmed.strip_prefix("https://").ok_or_else(|| {
@@ -68,7 +67,6 @@ fn invalid_url(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
-/// Splits `host`, `host:port`, `[v6]` or `[v6]:port`; the port defaults to 443.
 fn split_host_port(host_port: &str) -> io::Result<(&str, u16)> {
     let parse_port = |port: &str| {
         port.parse::<u16>()
@@ -90,7 +88,6 @@ fn split_host_port(host_port: &str) -> io::Result<(&str, u16)> {
     }
 }
 
-/// Pooled RFC 8484 DNS-over-HTTPS (HTTP/2 POST `application/dns-message`) client.
 pub struct DohClient {
     endpoint: DohEndpoint,
     tls_connector: TlsConnector,

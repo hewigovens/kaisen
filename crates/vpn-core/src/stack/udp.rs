@@ -1,4 +1,6 @@
-use super::packet::{build_ip_udp_packet, TcpFlowKey};
+use super::packet::{
+    build_ip_udp_packet, TcpFlowKey, IPV4_HEADER_LEN, IPV6_HEADER_LEN, UDP_HEADER_LEN,
+};
 use crate::dns::DnsDispatcher;
 use crate::router::Router;
 use std::collections::HashMap;
@@ -8,25 +10,19 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::trace;
 
-/// Bounded UDP session cap to stay comfortably inside the 50 MB iOS memory ceiling.
+// Bounded to stay inside the 50 MB iOS memory ceiling.
 const MAX_UDP_SESSIONS: usize = 64;
 const UDP_SESSION_QUEUE: usize = 32;
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const UDP_RECV_BUF_SIZE: usize = 2048;
-/// Max UDP payload sizes that fit within the TUN MTU without fragmentation (IPv4: 20+8, IPv6: 40+8).
-const MAX_IPV4_UDP_PAYLOAD: usize = super::device::MTU - 28;
-const MAX_IPV6_UDP_PAYLOAD: usize = super::device::MTU - 48;
+const MAX_IPV4_UDP_PAYLOAD: usize = super::device::MTU - IPV4_HEADER_LEN - UDP_HEADER_LEN;
+const MAX_IPV6_UDP_PAYLOAD: usize = super::device::MTU - IPV6_HEADER_LEN - UDP_HEADER_LEN;
 
 struct UdpSessionEntry {
     tx: mpsc::Sender<Vec<u8>>,
     last_active: Instant,
 }
 
-/// Bounded per-flow UDP relay for non-DNS datagrams routed through `Router` + `Outbound::dial_udp`.
-///
-/// Outbounds that do not support UDP (e.g. HTTP/2 & HTTP/3 `CONNECT` proxies) return
-/// `ErrorKind::Unsupported`, causing the session to exit cleanly so clients fall back to TCP.
-/// Direct, Tailnet, and future WireGuard outbounds relay datagrams natively with protected sockets.
 pub(super) struct UdpRelay {
     router: Arc<Router>,
     dns: Arc<DnsDispatcher>,
@@ -56,7 +52,6 @@ impl UdpRelay {
 
         if let Some(entry) = self.sessions.get_mut(&flow) {
             match entry.tx.try_send(payload) {
-                // A full queue drops the datagram but still counts as activity.
                 Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {
                     entry.last_active = now;
                     return;
@@ -87,7 +82,6 @@ impl UdpRelay {
         ));
     }
 
-    /// At the session cap, drops finished sessions, then the least recently active one.
     fn make_room(&mut self) {
         if self.sessions.len() < MAX_UDP_SESSIONS {
             return;
@@ -102,7 +96,6 @@ impl UdpRelay {
     }
 }
 
-/// Relays one UDP flow until its queue closes, the outbound fails, or it sits idle.
 async fn run_session(
     flow: TcpFlowKey,
     mut from_tun: mpsc::Receiver<Vec<u8>>,
@@ -218,7 +211,6 @@ mod tests {
 
         let direct: Arc<dyn Outbound> = Arc::new(DirectOutbound::new(None));
         let stub: Arc<dyn Outbound> = Arc::new(TcpOnlyStub);
-        // Route everything through DirectOutbound so UDP relays to our local echo socket.
         let router = Arc::new(Router::new(
             RouterConfig::default(),
             Some(Arc::clone(&stub)),
@@ -279,7 +271,6 @@ mod tests {
         };
         relay.dispatch(flow, b"quic-init".to_vec());
         tokio::time::sleep(Duration::from_millis(50)).await;
-        // Session task exited cleanly so its channel is closed.
         assert!(relay.sessions.get(&flow).is_some_and(|e| e.tx.is_closed()));
     }
 }

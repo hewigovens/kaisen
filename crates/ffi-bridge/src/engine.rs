@@ -218,7 +218,6 @@ impl KaisenEngine {
         });
     }
 
-    /// Start the tunnel loop using any platform `PacketDevice` (Unix `AsyncTun` or Windows Wintun).
     pub fn start_with_device<T: PacketDevice>(&self, tun: T) -> Result<(), KaisenError> {
         let mut guard = self.running.lock();
         if guard.is_some() {
@@ -248,8 +247,6 @@ impl KaisenEngine {
     }
 }
 
-/// Answers `kaisen.local` with the loopback bridge while it is on; everything else gets a
-/// fake IP.
 fn local_dns(localhost: bool) -> DnsDispatcher {
     let local_hosts = localhost
         .then(|| ("kaisen.local".to_string(), LOCALHOST_BRIDGE_IP))
@@ -376,12 +373,10 @@ mod tests {
         );
         assert_eq!(shutdown_calls.load(Ordering::SeqCst), 0);
 
-        // Calling stop() after the tunnel loop already died must still shut down the router once.
         engine.stop();
         assert!(!engine.is_running());
         assert_eq!(shutdown_calls.load(Ordering::SeqCst), 4);
 
-        // Second stop() / Drop must not shut down the router again.
         engine.stop();
         drop(engine);
         assert_eq!(shutdown_calls.load(Ordering::SeqCst), 4);

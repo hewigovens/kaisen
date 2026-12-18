@@ -5,56 +5,53 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 #[cfg(unix)]
 use tokio::io::unix::AsyncFd;
 
-/// BSD `utun` 4-byte address family headers (big-endian `u32`).
+const UTUN_HEADER_LEN: usize = 4;
+
 #[cfg(unix)]
-pub const UTUN_HEADER_IPV4: [u8; 4] = (libc::AF_INET as u32).to_be_bytes();
+pub const UTUN_HEADER_IPV4: [u8; UTUN_HEADER_LEN] = (libc::AF_INET as u32).to_be_bytes();
 #[cfg(unix)]
-pub const UTUN_HEADER_IPV6: [u8; 4] = (libc::AF_INET6 as u32).to_be_bytes();
+pub const UTUN_HEADER_IPV6: [u8; UTUN_HEADER_LEN] = (libc::AF_INET6 as u32).to_be_bytes();
 
 #[cfg(not(unix))]
-pub const UTUN_HEADER_IPV4: [u8; 4] = 2u32.to_be_bytes();
+const BSD_AF_INET: u32 = 2;
 #[cfg(not(unix))]
-pub const UTUN_HEADER_IPV6: [u8; 4] = 30u32.to_be_bytes();
+const BSD_AF_INET6: u32 = 30;
+#[cfg(not(unix))]
+pub const UTUN_HEADER_IPV4: [u8; UTUN_HEADER_LEN] = BSD_AF_INET.to_be_bytes();
+#[cfg(not(unix))]
+pub const UTUN_HEADER_IPV6: [u8; UTUN_HEADER_LEN] = BSD_AF_INET6.to_be_bytes();
 
-/// Platform-agnostic async L3 packet device (`AsyncTun` on Unix, Wintun on Windows).
 pub trait PacketDevice: Send + Sync + 'static {
-    /// Read a single raw IPv4/IPv6 packet from the TUN interface.
-    /// Implementations **must** be cancel-safe for `tokio::select!`.
+    // Implementations must be cancel-safe for `tokio::select!`.
     fn read_packet<'a>(
         &'a self,
         scratch: &'a mut [u8],
     ) -> impl Future<Output = io::Result<Vec<u8>>> + Send + 'a;
 
-    /// Write a single raw IPv4/IPv6 packet to the TUN interface.
     fn write_packet<'a>(
         &'a self,
         ip_packet: &'a [u8],
     ) -> impl Future<Output = io::Result<usize>> + Send + 'a;
 
-    /// Non-blocking read of the next available IP packet for batch draining.
-    /// Returns `Ok(None)` when no packet is immediately ready.
     fn try_read_packet(&self, _scratch: &mut [u8]) -> io::Result<Option<Vec<u8>>> {
         Ok(None)
     }
 }
 
-/// Whether the current target OS uses a 4-byte BSD `utun` protocol header.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub const USES_UTUN_HEADER: bool = true;
 
 #[cfg(not(any(target_os = "ios", target_os = "macos")))]
 pub const USES_UTUN_HEADER: bool = false;
 
-/// Strip the 4-byte BSD `utun` header from `raw` and return the inner IP packet slice.
 pub fn strip_utun_header(raw: &[u8]) -> Option<&[u8]> {
-    if raw.len() <= 4 {
+    if raw.len() <= UTUN_HEADER_LEN {
         return None;
     }
-    Some(&raw[4..])
+    Some(&raw[UTUN_HEADER_LEN..])
 }
 
-/// Return the 4-byte BSD `utun` header matching the IP version nibble (`4` or `6`).
-pub fn utun_header(ip_packet: &[u8]) -> io::Result<[u8; 4]> {
+pub fn utun_header(ip_packet: &[u8]) -> io::Result<[u8; UTUN_HEADER_LEN]> {
     match ip_packet.first().map(|b| b >> 4).unwrap_or(0) {
         4 => Ok(UTUN_HEADER_IPV4),
         6 => Ok(UTUN_HEADER_IPV6),
@@ -74,11 +71,6 @@ fn parse_tun_frame(raw: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Non-blocking async wrapper around an OS TUN file descriptor (`utun` on iOS/macOS, `tun` on Android/Linux).
-///
-/// Note: On iOS, `NEPacketTunnelProvider` owns the `utun` fd, so we `dup()` the incoming fd
-/// before taking ownership with `OwnedFd`. That way closing `AsyncTun` never closes iOS's
-/// underlying `packetFlow` fd out from under NetworkExtension.
 #[cfg(unix)]
 pub struct AsyncTun {
     inner: AsyncFd<OwnedFd>,
@@ -86,7 +78,6 @@ pub struct AsyncTun {
 
 #[cfg(unix)]
 impl AsyncTun {
-    /// Duplicate `raw_fd`, set `O_NONBLOCK`, and wrap in `tokio::io::unix::AsyncFd`.
     pub fn from_raw_fd_dup(raw_fd: RawFd) -> io::Result<Self> {
         if raw_fd < 0 {
             return Err(io::Error::new(
@@ -95,7 +86,8 @@ impl AsyncTun {
             ));
         }
 
-        // Duplicate so Rust owns its descriptor lifecycle cleanly.
+        // Duplicate so closing AsyncTun never closes iOS's NEPacketTunnelFlow fd out from under
+        // NetworkExtension.
         let dup_fd = unsafe { libc::dup(raw_fd) };
         if dup_fd < 0 {
             return Err(io::Error::last_os_error());
@@ -115,7 +107,6 @@ impl AsyncTun {
         Ok(Self { inner })
     }
 
-    /// Read a single raw IPv4/IPv6 packet from the TUN fd (stripping the 4-byte `utun` header on iOS/macOS).
     pub async fn read_packet(&self, scratch: &mut [u8]) -> io::Result<Vec<u8>> {
         loop {
             let mut guard = self.inner.readable().await?;
@@ -146,8 +137,6 @@ impl AsyncTun {
         }
     }
 
-    /// Write a single raw IPv4/IPv6 packet to the TUN fd. On iOS/macOS (`utun`), uses `writev`
-    /// to prepend the 4-byte address family header without copying the IP payload.
     pub async fn write_packet(&self, ip_packet: &[u8]) -> io::Result<usize> {
         let header = if USES_UTUN_HEADER {
             Some(utun_header(ip_packet)?)
@@ -159,6 +148,7 @@ impl AsyncTun {
             let mut guard = self.inner.writable().await?;
             match guard.try_io(|inner| {
                 let n = if let Some(ref hdr) = header {
+                    // Use writev to prepend the 4-byte utun header without copying the IP payload.
                     let iovs = [
                         libc::iovec {
                             iov_base: hdr.as_ptr() as *mut libc::c_void,
@@ -192,7 +182,6 @@ impl AsyncTun {
         }
     }
 
-    /// Non-blocking single-packet read for batch draining after `read_packet` wakes.
     pub fn try_read_packet(&self, scratch: &mut [u8]) -> io::Result<Option<Vec<u8>>> {
         loop {
             let n = unsafe {

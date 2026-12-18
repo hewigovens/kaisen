@@ -33,7 +33,6 @@ pub struct V6GeoRange {
     pub country: CountryCode,
 }
 
-/// Compact, sorted, merged IPv4/IPv6 GeoIP range table with `O(log N)` binary-search lookups.
 #[derive(Debug, Default, Clone)]
 pub struct GeoIpTable {
     v4: Vec<V4GeoRange>,
@@ -62,8 +61,6 @@ impl GeoIpTable {
         Self::from_kgeo_bytes(&data, filter)
     }
 
-    /// Decode compact `KGEO` v1 binary format, optionally retaining only `filter` countries
-    /// to minimize mobile RSS footprint (< 150 KB for CN + JP).
     pub fn from_kgeo_bytes(data: &[u8], filter: Option<&HashSet<CountryCode>>) -> io::Result<Self> {
         if data.len() < 16 || &data[0..4] != KGEO_MAGIC {
             return Err(io::Error::new(
@@ -145,7 +142,6 @@ impl GeoIpTable {
         Ok(Self::from_ranges(v4, v6))
     }
 
-    /// Encode this table into the compact `KGEO` v1 binary format.
     pub fn to_kgeo_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(16 + self.v4.len() * 10 + self.v6.len() * 34);
         out.extend_from_slice(KGEO_MAGIC);
@@ -276,7 +272,6 @@ mod tests {
             vec![],
         );
 
-        // Adjacent CN ranges must have merged into one.
         assert_eq!(table.len(), 3);
         let bytes = table.to_kgeo_bytes();
 

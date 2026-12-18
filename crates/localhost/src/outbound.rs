@@ -12,11 +12,8 @@ pub const DEFAULT_LOCALHOST_CIDR: &str = "10.7.0.0/24";
 
 #[derive(Debug, Clone)]
 pub struct LocalhostConfig {
-    /// Virtual subnet intercepted for local loopback bridging (e.g., `10.7.0.0/24`).
     pub cidr: String,
-    /// Local loopback IP to bridge connections to (defaults to `127.0.0.1`).
     pub loopback_ip: IpAddr,
-    /// Optional port remapping: `virtual_port -> local_port`.
     pub port_forwards: HashMap<u16, u16>,
 }
 
@@ -30,7 +27,6 @@ impl Default for LocalhostConfig {
     }
 }
 
-/// Outbound implementing local loopback bridging (`10.7.0.0/24` -> `127.0.0.1:<port>`).
 pub struct LocalhostOutbound {
     name: String,
     config: LocalhostConfig,

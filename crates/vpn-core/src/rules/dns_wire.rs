@@ -1,11 +1,14 @@
-use crate::dns::parse_qname;
+use crate::dns::{
+    parse_qname, DNS_CLASS_IN, DNS_COMPRESSION_MASK, DNS_FLAG_QR, DNS_FLAG_RD, DNS_HEADER_LEN,
+    DNS_RCODE_MASK, DNS_RCODE_NOERROR, DNS_SINGLE_QUESTION_COUNT, DNS_TYPE_A, IPV4_RDATA_LEN,
+};
 use std::net::Ipv4Addr;
 
 pub fn encode_dns_a_query(tx_id: u16, domain: &str) -> Vec<u8> {
     let mut pkt = Vec::with_capacity(domain.len() + 20);
     pkt.extend_from_slice(&tx_id.to_be_bytes());
-    pkt.extend_from_slice(&[0x01, 0x00]); // RD=1
-    pkt.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT=1
+    pkt.extend_from_slice(&[DNS_FLAG_RD, 0x00]);
+    pkt.extend_from_slice(&DNS_SINGLE_QUESTION_COUNT.to_be_bytes());
     pkt.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
     for label in domain.split('.') {
         if !label.is_empty() && label.len() <= 63 {
@@ -14,26 +17,23 @@ pub fn encode_dns_a_query(tx_id: u16, domain: &str) -> Vec<u8> {
         }
     }
     pkt.push(0);
-    pkt.extend_from_slice(&1u16.to_be_bytes()); // TYPE=A
-    pkt.extend_from_slice(&1u16.to_be_bytes()); // CLASS=IN
+    pkt.extend_from_slice(&DNS_TYPE_A.to_be_bytes());
+    pkt.extend_from_slice(&DNS_CLASS_IN.to_be_bytes());
     pkt
 }
 
-/// Decode the first IPv4 A record after validating transaction ID, QR=1 (response),
-/// RCODE=0, and matching question QNAME/QTYPE/QCLASS.
 pub(super) fn decode_validated_a_record(
     resp: &[u8],
     expected_tx_id: u16,
     expected_domain: &str,
 ) -> Option<Ipv4Addr> {
-    if resp.len() < 12 {
+    if resp.len() < DNS_HEADER_LEN {
         return None;
     }
     if u16::from_be_bytes([resp[0], resp[1]]) != expected_tx_id {
         return None;
     }
-    // QR bit must be 1 (response) and RCODE must be 0 (NOERROR).
-    if (resp[2] & 0x80) == 0 || (resp[3] & 0x0F) != 0 {
+    if (resp[2] & DNS_FLAG_QR) == 0 || (resp[3] & DNS_RCODE_MASK) != DNS_RCODE_NOERROR {
         return None;
     }
     let qdcount = u16::from_be_bytes([resp[4], resp[5]]);
@@ -42,13 +42,14 @@ pub(super) fn decode_validated_a_record(
         return None;
     }
 
-    let (qname, off) = parse_qname(resp, 12)?;
+    let (qname, off) = parse_qname(resp, DNS_HEADER_LEN)?;
     if off + 4 > resp.len() {
         return None;
     }
     let qtype = u16::from_be_bytes([resp[off], resp[off + 1]]);
     let qclass = u16::from_be_bytes([resp[off + 2], resp[off + 3]]);
-    if qtype != 1 || qclass != 1 || !qname.eq_ignore_ascii_case(expected_domain) {
+    if qtype != DNS_TYPE_A || qclass != DNS_CLASS_IN || !qname.eq_ignore_ascii_case(expected_domain)
+    {
         return None;
     }
 
@@ -56,7 +57,7 @@ pub(super) fn decode_validated_a_record(
 }
 
 pub fn decode_first_a_record(resp: &[u8]) -> Option<Ipv4Addr> {
-    if resp.len() < 12 {
+    if resp.len() < DNS_HEADER_LEN {
         return None;
     }
     let qdcount = u16::from_be_bytes([resp[4], resp[5]]);
@@ -65,7 +66,7 @@ pub fn decode_first_a_record(resp: &[u8]) -> Option<Ipv4Addr> {
         return None;
     }
 
-    let mut off = 12;
+    let mut off = DNS_HEADER_LEN;
     for _ in 0..qdcount {
         off = skip_dns_name(resp, off)?;
         off = off.checked_add(4)?;
@@ -86,7 +87,7 @@ pub fn decode_first_a_record(resp: &[u8]) -> Option<Ipv4Addr> {
         if off + rdlen > resp.len() {
             return None;
         }
-        if rtype == 1 && rclass == 1 && rdlen == 4 {
+        if rtype == DNS_TYPE_A && rclass == DNS_CLASS_IN && rdlen == usize::from(IPV4_RDATA_LEN) {
             return Some(Ipv4Addr::new(
                 resp[off],
                 resp[off + 1],
@@ -109,7 +110,7 @@ fn skip_dns_name(pkt: &[u8], mut off: usize) -> Option<usize> {
         if b == 0 {
             return Some(off + 1);
         }
-        if (b & 0xC0) == 0xC0 {
+        if (b & DNS_COMPRESSION_MASK) == DNS_COMPRESSION_MASK {
             return if off + 2 <= pkt.len() {
                 Some(off + 2)
             } else {

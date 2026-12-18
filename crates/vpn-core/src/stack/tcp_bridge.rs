@@ -11,8 +11,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::{mpsc, Notify, Semaphore};
 use tracing::{debug, trace};
 
-/// The async half of one TCP flow: routes and dials the destination, then copies bytes between
-/// the outbound stream and the flow's `smoltcp` socket (reached through the tunnel loop).
 pub(super) struct TcpBridge {
     pub(super) handle: SocketHandle,
     pub(super) flow: TcpFlowKey,
@@ -21,14 +19,11 @@ pub(super) struct TcpBridge {
     pub(super) stats: Arc<TunnelStats>,
     pub(super) to_stack: mpsc::Sender<BridgeToStack>,
     pub(super) from_tun: mpsc::Receiver<Vec<u8>>,
-    /// Byte budget for data queued towards the client; refilled as the socket accepts it.
     pub(super) rx_permits: Arc<Semaphore>,
-    /// Byte budget for data queued towards the outbound; refilled here after each write.
     pub(super) tx_permits: Arc<Semaphore>,
     pub(super) tx_drain_notify: Arc<Notify>,
 }
 
-/// Marks a connection as active in the traffic stats until dropped.
 struct ActiveConnection {
     stats: Arc<TunnelStats>,
     id: u64,
@@ -58,8 +53,6 @@ impl TcpBridge {
         );
     }
 
-    /// Routes and dials the flow, recording it in the traffic stats. `None` means the flow
-    /// has no Fake-IP mapping, a rule rejected it, or the dial failed.
     async fn dial(&self) -> Option<(Box<dyn AsyncReadWrite>, ActiveConnection)> {
         let flow = self.flow;
         let Ok(resolved_domain) = self.dns.pool().resolve_dst_ip(flow.dst_ip) else {
@@ -101,8 +94,6 @@ impl TcpBridge {
     }
 }
 
-/// Copies upstream bytes to the stack, waiting for budget first so a slow client backpressures
-/// the upstream read. Ends by telling the stack to close the socket.
 async fn outbound_to_stack(
     mut rd: ReadHalf<Box<dyn AsyncReadWrite>>,
     handle: SocketHandle,
@@ -119,6 +110,7 @@ async fn outbound_to_stack(
             Ok(n) => n,
         };
         let data = buf.split().freeze();
+        // Wait for budget before queueing so a slow client backpressures the upstream read.
         let Ok(permit) = rx_permits.acquire_many(n as u32).await else {
             break;
         };
@@ -134,8 +126,6 @@ async fn outbound_to_stack(
     let _ = to_stack.send(BridgeToStack::Close { handle }).await;
 }
 
-/// Writes the client's bytes upstream, returning their budget and waking the tunnel loop after
-/// each write so it can pull more from the socket.
 async fn stack_to_outbound(
     mut wr: WriteHalf<Box<dyn AsyncReadWrite>>,
     mut from_tun: mpsc::Receiver<Vec<u8>>,
