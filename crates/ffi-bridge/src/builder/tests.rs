@@ -1,6 +1,6 @@
-use super::build_routing;
+use super::{build_proxy_outbound, build_routing};
 use crate::test_support::{base_config, sample_proxy};
-use crate::types::RoutingRuleConfig;
+use crate::types::{KaisenError, ProxyProfile, RoutingRuleConfig};
 use kaisen_proxy::ProxyProtocol;
 use kaisen_settings::{RuleActionKind, RuleKind};
 
@@ -104,4 +104,34 @@ fn test_localhost_off_without_cidr() {
         .unwrap()
         .router
         .localhost_enabled());
+}
+
+#[test]
+fn test_proxy_build_errors_name_the_profile_and_the_reason() {
+    fn reason(profile: &ProxyProfile, chained: bool) -> String {
+        let entry = sample_proxy("entry", "entry.example.com", None);
+        let dialer = chained.then(|| build_proxy_outbound(&entry, None, None).unwrap());
+        match build_proxy_outbound(profile, None, dialer) {
+            Err(KaisenError::InvalidConfig { reason }) => reason,
+            _ => panic!("'{}' should have been refused", profile.name),
+        }
+    }
+
+    let mut proxy = sample_proxy("exit", "exit.example.com", None);
+    assert!(build_proxy_outbound(&proxy, None, None).is_ok());
+    proxy.protocol = ProxyProtocol::Http3;
+    assert_eq!(
+        reason(&proxy, true),
+        "HTTP/3 (QUIC) proxy 'exit' cannot chain through another dialer_proxy (QUIC uses UDP)"
+    );
+    proxy.protocol = ProxyProtocol::Auto;
+    assert_eq!(
+        reason(&proxy, true),
+        "Auto (H3 -> H2) proxy 'exit' cannot chain through another dialer_proxy"
+    );
+    proxy.port = 0;
+    assert_eq!(
+        reason(&proxy, false),
+        "proxy profile 'exit' has invalid host/port"
+    );
 }

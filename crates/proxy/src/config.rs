@@ -1,6 +1,7 @@
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use http::HeaderValue;
+use kaisen_vpn_core::outbound::ProxyServer;
 use rustls::RootCertStore;
 use std::sync::Arc;
 
@@ -30,10 +31,22 @@ pub struct H2ProxyConfig {
     pub sni: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// Optional DNS-over-HTTPS endpoint URL (e.g. `https://phus.lu/dns-query`).
-    pub doh_url: Option<String>,
     /// Optional custom root certificate store (primarily for private CAs / testing).
     pub custom_roots: Option<Arc<RootCertStore>>,
+}
+
+impl From<ProxyServer> for H2ProxyConfig {
+    fn from(server: ProxyServer) -> Self {
+        Self {
+            name: server.name,
+            host: server.host,
+            port: server.port,
+            sni: server.sni,
+            username: server.username,
+            password: server.password,
+            custom_roots: None,
+        }
+    }
 }
 
 impl H2ProxyConfig {
@@ -45,7 +58,6 @@ impl H2ProxyConfig {
             sni: None,
             username: None,
             password: None,
-            doh_url: None,
             custom_roots: None,
         }
     }

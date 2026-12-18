@@ -1,59 +1,43 @@
 use crate::types::{non_blank, KaisenError, ProxyProfile};
-use kaisen_proxy::{
-    AutoProxyOutbound, H2ProxyConfig, H2ProxyOutbound, H3ProxyOutbound, ProxyProtocol,
+use kaisen_proxy::{AutoFactory, Http2Factory, Http3Factory, ProxyProtocol};
+use kaisen_vpn_core::outbound::{
+    Outbound, ProxyFactory, ProxyServer, SocketProtector as CoreSocketProtector,
 };
-use kaisen_vpn_core::outbound::{Outbound, SocketProtector as CoreSocketProtector};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// Every proxy protocol in this build. To add one, implement `ProxyFactory` in its own crate and
+/// list it here, behind a Cargo feature if some platform must ship without it.
+fn factory(protocol: ProxyProtocol) -> &'static dyn ProxyFactory {
+    match protocol {
+        ProxyProtocol::Http2 => &Http2Factory,
+        ProxyProtocol::Http3 => &Http3Factory,
+        ProxyProtocol::Auto => &AutoFactory,
+    }
+}
 
 pub(crate) fn build_proxy_outbound(
     profile: &ProxyProfile,
     protector: Option<Arc<dyn CoreSocketProtector>>,
     dialer: Option<Arc<dyn Outbound>>,
 ) -> Result<Arc<dyn Outbound>, KaisenError> {
-    let name = &profile.name;
     if profile.host.trim().is_empty() || profile.port == 0 {
         return Err(KaisenError::invalid_config(format!(
-            "proxy profile '{name}' has invalid host/port"
+            "proxy profile '{}' has invalid host/port",
+            profile.name
         )));
     }
-    let mut cfg = H2ProxyConfig::new(name.clone(), profile.host.clone(), profile.port);
-    cfg.sni = profile.sni.clone();
-    cfg.username = profile.username.clone();
-    cfg.password = profile.password.clone();
-    cfg.doh_url = profile.doh_url.clone();
-
-    let (label, built): (_, std::io::Result<Arc<dyn Outbound>>) = match profile.protocol {
-        ProxyProtocol::Http2 => (
-            "HTTP/2",
-            H2ProxyOutbound::with_dialer(cfg, protector, dialer).map(|o| Arc::new(o) as _),
-        ),
-        ProxyProtocol::Http3 => {
-            if dialer.is_some() {
-                return Err(KaisenError::invalid_config(format!(
-                    "HTTP/3 (QUIC) proxy '{name}' cannot chain through another dialer_proxy (QUIC uses UDP)"
-                )));
-            }
-            (
-                "HTTP/3",
-                H3ProxyOutbound::new(cfg, protector).map(|o| Arc::new(o) as _),
-            )
-        }
-        ProxyProtocol::Auto => {
-            if dialer.is_some() {
-                return Err(KaisenError::invalid_config(format!(
-                    "Auto (H3 -> H2) proxy '{name}' cannot chain through another dialer_proxy"
-                )));
-            }
-            (
-                "Auto",
-                AutoProxyOutbound::new(cfg, protector).map(|o| Arc::new(o) as _),
-            )
-        }
+    let server = ProxyServer {
+        name: profile.name.clone(),
+        host: profile.host.clone(),
+        port: profile.port,
+        sni: profile.sni.clone(),
+        username: profile.username.clone(),
+        password: profile.password.clone(),
     };
-    built.map_err(|e| {
-        KaisenError::invalid_config(format!("failed to initialize {label} proxy '{name}': {e}"))
-    })
+    factory(profile.protocol)
+        .build(server, protector, dialer)
+        .map_err(|e| KaisenError::invalid_config(e.to_string()))
 }
 
 /// Builds profiles depth-first so each proxy's `dialer_proxy` exists before the proxy itself.

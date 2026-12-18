@@ -3,8 +3,8 @@
 ## Workspace Layout
 
 - `assets/geoip.bin` — Shared `KGEO` v1 GeoIP table (CN/JP), bundled by Xcode and Gradle (`./scripts/build-geoip.sh`).
-- `crates/vpn-core` — `Outbound` trait, `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and the Localhost L3 reflector (`stack/packet.rs`).
-- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol`, upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
+- `crates/vpn-core` — `Outbound` trait, `ProxyFactory` (one per proxy protocol), `FakeIpPool` (`198.18.0.0/15`), `DnsDispatcher` (`198.18.0.2:53`), `rules/` (`GeoIpTable`, `CompiledRuleSet`, `LazyDnsResolver`, `DnsTransport`), ordered `Router`, `PacketDevice` (`AsyncTun` on Unix), `smoltcp` stack loop + `TunnelStats`, and the Localhost L3 reflector (`stack/packet.rs`).
+- `crates/proxy` — Multiplexed HTTP/2 (`outbound.rs`, `h2`) and HTTP/3 (`h3/{mod,framing,outbound,stream}.rs`, `quinn`) `CONNECT` pools with `rustls` (`ring` + `webpki-roots`), `ProxyProtocol` and its factories (`factory.rs`), upstream `dialer` chaining, RFC 8484 `DohClient`, and `on_network_changed()` invalidation; TLS over TCP (HTTP/2 proxy and DoH) goes only through `tls::TlsConnector` (`tls/connector.rs`), the one module to change when replacing the TLS library.
 - `crates/localhost` — Loopback bridge (`10.7.0.0/24` → `127.0.0.1:<port>`) + port forwards.
 - `crates/tailscale-outbound` — `TailscaleOutbound` wrapping `tailscale::Device` behind `--features native-tailscale`.
 - `crates/settings` — Settings shared between devices (`model.rs`), the encrypted file that carries them (`file.rs`: a random file key encrypts the payload with ChaCha20-Poly1305, and each unlock slot, a passphrase via Argon2id or a passkey via the PRF extension, wraps that key), and the sync rules (`sync.rs`). No app UI uses it yet.
@@ -58,6 +58,7 @@
 ### 7. Unified `Outbound` Trait
 
 - All egress transports implement `Outbound` (`crates/vpn-core/src/outbound/`) so `Router` and `smoltcp` stay transport-agnostic.
+- A proxy protocol is a `ProxyFactory` that turns a `ProxyServer` into an `Outbound`. Protocols are compiled in, never loaded at run time (iOS may not run code that was not in the reviewed app): to add one, implement the trait in its own crate and list it in `factory()` in `crates/ffi-bridge/src/builder/proxies.rs`, behind a Cargo feature if a platform must ship without it. `validate_proxy` and the app-facing `ProxyProtocol` and `ProxyProfile` still assume HTTP `CONNECT`.
 
 ### 8. Encrypted Settings File
 
